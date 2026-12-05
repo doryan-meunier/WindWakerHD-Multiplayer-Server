@@ -79,8 +79,59 @@ def table_pack(recettes=RECETTES) -> bytes:
     return bytes(out)
 
 
-def recette_de(quoi: str) -> int | None:
-    """Recette du pack pour un effet de synchro/hanteurs.py, ou None (pas de recette : fumée)."""
+# --- recettes du MOD NATIF seul (2026-12-05, mod 0.66.0 : sons choisis par le joueur) ---------------------------------
+# Les recettes 0 à 7 restent celles du pack (essais jumeaux pack / natif). Le mod natif en a d'autres, à la suite, dans
+# natif/mod_wwmp/effets.c (table ``natives``, comparée à celle-ci par tests/test_effets_pack.py). Drapeau SANS_POS : le
+# son est joué SANS position (mDoAud_seStart(son, NULL, 0, 0)), comme le jeu joue ses sons de système. Chaque son est
+# prouvé par un site du cking.rpx (tests/test_effets_pack.py TestRpxSonsNatifs) ; AUCUN n'a été écouté en jeu, et les
+# sons d'ennemi ou d'objet (0x59xx, 0x69xx) peuvent être muets hors des lieux où leur banque est chargée [HYPO] :
+#   0x69E0 : invocation du Sorcier (0x024E94C8 ``li r3`` / 0x024E94D0 ``bl mDoAud_seStart``) ;
+#   0x0885 / 0x0886 : prendre / rendre la main (statue ou mouette : 0x02412AF4 et 0x02220328, son de système) ;
+#   0x6921 : jarre brisée (table de sons 0x100411C8 : 0x6921, 0x6927, 0x691C, 0x6919) ;
+#   0x2814 : boomerang en vol (0x020CEEE0) ; 0x087A : grande jarre de magie ramassée (0x0217E064, système) ;
+#   0x695D : fée ramassée (0x02233F1C) ; 0x08A5 : bonne réponse d'un mini-jeu (0x0220F9E0, système) ;
+#   0x08F0 : sifflet de départ (0x0229746C, système).
+SANS_POS = 0x02
+RECETTES_NATIF = (
+    (0x03EB, 0x03EC, 0x69E0, 0),          # 8 invocation
+    (0x0000, 0x0015, 0x0885, STRIPES | SANS_POS),   # 9 possession d'un monstre
+    (0x0000, 0x0015, 0x0886, STRIPES | SANS_POS),   # 10 relâche
+    (0x03EB, 0x03EC, 0x6921, 0),          # 11 fiole brisée
+    (0x0000, 0x0000, 0x2814, 0),          # 12 fiole lancée
+    (0x0000, 0x0000, 0x087A, SANS_POS),   # 13 fusion
+    (0x0000, 0x0000, 0x695D, 0),          # 14 coéquipier relevé
+    (0x0000, 0x0000, 0x08A5, SANS_POS),   # 15 balise de course franchie
+    (0x0000, 0x0000, 0x08F0, SANS_POS),   # 16 appel du chant de ralliement
+)
+PREMIERE_NATIVE = N_RECETTES
+N_RECETTES_NATIF = N_RECETTES + len(RECETTES_NATIF)
+RECETTE_NATIF = {"invoque": 8, "possede": 9, "lache": 10, "bris": 11, "lancer": 12, "fusion": 13, "releve": 14,
+                 "balise": 15, "ralliement": 16}
+SONS_NATIF = frozenset({0x69E0, 0x0885, 0x0886, 0x6921, 0x2814, 0x087A, 0x695D, 0x08A5, 0x08F0})
+SONS_SYSTEME = frozenset({0x0885, 0x0886, 0x087A, 0x08A5, 0x08F0})    # joués sans position, et seulement eux
+MOD_NATIF = 66                            # jeu/mailbox.py version_mod_natif : 0.66.0 et plus
+
+
+def table_natif(recettes=RECETTES_NATIF) -> bytes:
+    """Octets de la table ``natives`` du mod (même format que ``table_pack``), après les mêmes refus."""
+    out = bytearray()
+    for fx1, fx2, son, dr in recettes:
+        for fx in (fx1, fx2):
+            if fx and (fx in INTERDITS or not 0 < fx < EFFET_MAX):
+                raise ValueError(f"effet 0x{fx:X} refusé")
+        if son not in SONS_NATIF:
+            raise ValueError(f"son 0x{son:X} hors liste")
+        if dr & ~(STRIPES | SANS_POS) or (dr & STRIPES and not fx2) or bool(dr & SANS_POS) != (son in SONS_SYSTEME):
+            raise ValueError("drapeaux invalides")
+        out += struct.pack(">HHHBB", fx1, fx2, son, dr, 0)
+    return bytes(out)
+
+
+def recette_de(quoi: str, version_mod: int = 0) -> int | None:
+    """Recette pour un effet de synchro/hanteurs.py, ou None (pas de recette : fumée). ``version_mod`` : celle du mod
+    natif (0 : pack Cemu) ; à partir de MOD_NATIF, la recette native (son choisi) passe devant celle du pack."""
+    if version_mod >= MOD_NATIF and quoi in RECETTE_NATIF:
+        return RECETTE_NATIF[quoi]
     r = RECETTE.get(quoi)
     return r if r is not None and 0 <= r < N_RECETTES else None
 

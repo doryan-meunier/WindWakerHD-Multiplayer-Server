@@ -16,7 +16,8 @@
 # Fichier .env facultatif à côté de ce fichier (copie .env.exemple) : WWMP_PORT (7777 par défaut),
 # WWMP_ADMIN_UTILISATEUR / WWMP_ADMIN_MOT_DE_PASSE (compte admin ; sinon créé au hasard dans le volume),
 # WWMP_MOT_DE_PASSE (mot de passe de partie au PREMIER démarrage seulement ; ensuite il se change dans le lanceur),
-# WWMP_UID / WWMP_GID (utilisateur qui fait tourner le serveur, 10001 par défaut ; jamais root).
+# WWMP_UID / WWMP_GID (utilisateur qui fait tourner le serveur, 10001 par défaut ; jamais root),
+# WWMP_PROXY_PROTOCOL (1 : serveur derrière un relais réglé sur « PROXY protocol v2 » ; vide : connexions directes).
 name: wwmp
 services:
   wwmp:
@@ -35,6 +36,8 @@ services:
       WWMP_MOT_DE_PASSE: "${WWMP_MOT_DE_PASSE:-}"
       WWMP_ADMIN_UTILISATEUR: "${WWMP_ADMIN_UTILISATEUR:-}"
       WWMP_ADMIN_MOT_DE_PASSE: "${WWMP_ADMIN_MOT_DE_PASSE:-}"
+      # 1 : serveur derrière un relais réglé sur « PROXY protocol v2 » (docs/hotes/JOUER_PAR_INTERNET.md)
+      WWMP_PROXY_PROTOCOL: "${WWMP_PROXY_PROTOCOL:-}"
     volumes:
       - wwmp-donnees:/donnees
     stop_grace_period: 10s

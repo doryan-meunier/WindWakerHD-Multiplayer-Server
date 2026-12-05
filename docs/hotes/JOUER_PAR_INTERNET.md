@@ -257,6 +257,26 @@ L'adresse publique de ta box peut changer. Un **DNS dynamique** donne un nom fix
 L'adresse à donner à tes amis devient : `monserveur.duckdns.org:7777`. (Sans DNS dynamique :
 ton adresse IP publique, visible dans l'interface de ta box.)
 
+### B5b. Serveur derrière un relais (PROXY protocol v2)
+
+À faire **seulement** si le port du jeu ne t'arrive pas directement mais par un **relais TCP** : HAProxy, Traefik,
+nginx (« stream »), ou le tunnel d'un hébergeur, réglé pour envoyer le « PROXY protocol ». Ce relais ouvre lui-même la
+connexion vers le serveur et écrit d'abord un petit en-tête qui donne la vraie adresse du joueur. Un serveur qui ne
+l'attend pas prend cet en-tête pour du charabia et la connexion échoue (« serveur injoignable » côté joueur).
+
+1. Règle le relais sur la **version 2** du PROXY protocol (la version 1, en texte, n'est pas lue).
+2. Dis au serveur de l'attendre : dans le fichier `.env` à côté du `docker-compose.yml`, mets
+   `WWMP_PROXY_PROTOCOL=1`, puis `docker compose up -d`. (Serveur lancé à la main : option `--proxy-protocol`.)
+3. Le journal du serveur doit dire « PROXY protocol v2 : ACTIVÉ », et chaque joueur y apparaît avec sa vraie adresse,
+   suivie de « (par le relais …) ».
+
+Le mode est strict, pour la sécurité : avec l'option, une connexion **directe** (sans l'en-tête) est **refusée**,
+sinon n'importe qui pourrait écrire l'adresse de son choix. Donc :
+
+* le port du serveur ne doit être joignable **que par le relais** (pas de redirection de la box vers lui en plus) ;
+* depuis la maison aussi, il faut passer par l'adresse du relais (l'adresse locale du serveur ne marche plus) ;
+* sans relais, laisse `WWMP_PROXY_PROTOCOL` vide.
+
 ### B6. Jouer
 
 * **Toi (l'hôte de la partie)** : lanceur → **Jouer en ligne → Héberger** → « **Sur mon serveur dédié** » →
@@ -462,6 +482,8 @@ le volume.
 | « ce serveur n'a pas de compte d'administration » | Serveur lancé sans `--config` (à la main, ou « Sur ce PC ») : seul le serveur Docker s'administre à distance. |
 | Après « Enregistrer », « il ne répond pas encore » | Le serveur redémarre (Docker le relance) : clique « Relire » dans un moment ; sinon `docker compose logs wwmp`. |
 | « serveur … injoignable » depuis l'extérieur | Serveur arrêté ? pare-feu du serveur (B2) ? redirection de la box (B4, en **TCP**, vers la bonne adresse) ? IP partagée chez l'opérateur (B4) ? Teste d'abord depuis la maison avec l'adresse locale. |
+| « serveur … injoignable », et le journal du serveur dit « pas d'en-tête PROXY protocol v2 » | Le serveur attend un relais (`WWMP_PROXY_PROTOCOL=1`) et la connexion est arrivée en direct, ou le relais n'envoie pas le PROXY protocol v2 : voir B5b. |
+| « serveur … injoignable » derrière un relais, et le journal du serveur montre des connexions « déconnecté sans s'être présenté » ou « message mal formé » | Le relais envoie le PROXY protocol et le serveur ne l'attend pas : mets `WWMP_PROXY_PROTOCOL=1` (B5b). |
 | Marche depuis l'extérieur, pas depuis la maison | Normal avec certaines box : depuis la maison, utilise l'adresse locale du serveur. |
 | « hôte ambigu » / « pas d'hôte désigné » en copiant la partie | Une seule personne doit cocher « Je suis l'hôte de la partie », et être en jeu. |
 | Le lobby dit « mot de passe refusé » | Corrige le mot de passe à côté de l'adresse, puis Observer. |

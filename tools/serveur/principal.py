@@ -358,6 +358,7 @@ from serveur import autorite  # noqa: E402  (lot S1 : hôte d'autorité préfér
 from serveur import validation as valid_mod  # noqa: E402  (lot S2 : validation côté serveur, journal d'anomalies)
 from serveur import robot as robot_mod  # noqa: E402  (joueur robot : docs/etudes/joueur_robot.md)
 from serveur import maj as maj_serveur  # noqa: E402
+from serveur import proxy_protocol as pp_mod  # noqa: E402  (serveur derrière un relais : vraie adresse)
 from serveur import medailles as med_mod  # noqa: E402  (médailles de fin de donjon : docs/etudes/autres_zelda.md §2)
 from serveur import ralliement as ral_mod  # noqa: E402  (chant de ralliement : docs/etudes/autres_zelda.md §7)
 from serveur import porter as por_mod  # noqa: E402  (porter un coéquipier, lot P3 : docs/etudes/porter_coequipier.md)
@@ -558,7 +559,7 @@ class Server:
                  robot: str = robot_mod.DEFAUT, robot_cle: str | None = None, robot_commande=None,
                  robot_repos: float = robot_mod.REPOS_ARRET, robot_journal: str | None = None,
                  vie_partagee: bool = False, robot_latence: int = 0, robots: int = 1, medailles: bool = True,
-                 monde_vivant: bool = False,
+                 monde_vivant: bool = False, proxy_protocol: bool = False,
                  coups_joueurs: bool = False,
                  ralliement: bool = True, courses: bool = True, porter: bool = True,
                  bonheur: bool = True, essai_bonheur: bool = False,
@@ -639,6 +640,8 @@ class Server:
         self.medailles = med_mod.Medailles(on=medailles)
         # joueur robot (serveur/robot.py) : autorité d'UNE zone partagée tenue par une instance sans joueur ; « off » :
         # rien ne change. Jamais avec le mode Hanteurs (le Link caché du robot serait visé comme celui d'un Hanteur).
+        # --proxy-protocol (serveur/proxy_protocol.py) : chaque connexion commence par l'en-tête v2 du relais
+        self.proxy_protocol = bool(proxy_protocol)
         if robot_mod.actif(robot) and mode_hanteurs:
             log("robot : désactivé avec le mode Hanteurs (ses monstres viseraient son Link caché)")
             robot = "off"
@@ -5959,11 +5962,14 @@ class Server:
                     if o.id != p.id:
                         o.send(out)
 
-    def acces_entree(self, writer: asyncio.StreamWriter) -> str | None:
+    def acces_entree(self, writer: asyncio.StreamWriter, origine: tuple[str, int] | None = None) -> str | None:
         """Internet : adresse de la connexion si elle est acceptée (comptée dans la garde), None
-        sinon (adresse bloquée, trop de connexions : fermée tout de suite)."""
+        sinon (adresse bloquée, trop de connexions : fermée tout de suite). ``origine`` : l'adresse donnée par
+        l'en-tête PROXY protocol du relais (--proxy-protocol), qui remplace alors celle de la connexion."""
         peer = writer.get_extra_info("peername")
         ip = str(peer[0]) if isinstance(peer, tuple) and peer else str(peer)
+        if origine is not None:
+            ip = origine[0]
         ip = ip[7:] if ip.startswith("::ffff:") else ip
         refus = self.acces.ouvrir(ip)
         if refus is not None:
@@ -5978,7 +5984,18 @@ class Server:
         return ip
 
     async def client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        ip_acces = self.acces_entree(writer)
+        origine = None
+        if self.proxy_protocol:
+            # serveur derrière un relais : l'en-tête d'abord, pour que la garde compte la VRAIE adresse du joueur
+            try:
+                origine = await pp_mod.lire(reader)
+            except pp_mod.ErreurProxy as e:
+                if not e.silence:
+                    relais = writer.get_extra_info("peername")
+                    log(f"connexion de {relais[0] if isinstance(relais, tuple) and relais else relais} refusée : {e}")
+                writer.close()
+                return
+        ip_acces = self.acces_entree(writer, origine)
         if ip_acces is None:
             return
         p = Player(next(self.ids), writer)
@@ -5988,6 +6005,8 @@ class Server:
         latence.sans_delai(writer)
         peer = writer.get_extra_info("peername")
         p.peer = f"{peer[0]}:{peer[1]}" if isinstance(peer, tuple) and len(peer) >= 2 else str(peer)
+        if origine is not None:
+            p.peer = f"{origine[0]}:{origine[1]} (par le relais {p.peer})"
         p.ip = ip_acces
         log(f"connexion de {p.peer} -> id {p.id}")
         p.auth = not self.acces.actif          # Internet : défi envoyé, hello avec preuve attendu
@@ -6323,6 +6342,10 @@ async def amain(host: str, port: int, stats: float = 0.0, busy_defer: bool = Tru
     if ips:
         log("adresses de ce PC à donner aux autres joueurs : " + ", ".join(f"{ip} ({ip_hint(ip)})" for ip in ips))
     log("sur ce PC lui-même, le client se connecte à 127.0.0.1")
+    if srv.proxy_protocol:
+        log("PROXY protocol v2 : ACTIVÉ (--proxy-protocol). Chaque connexion doit passer par ton relais, qui donne la "
+            "vraie adresse du joueur ; une connexion directe (sans l'en-tête) est refusée. Le port ne doit être "
+            "joignable que par le relais (docs/hotes/JOUER_PAR_INTERNET.md)")
     if srv.acces.actif:
         log(f"mot de passe de partie : activé ({mdp_source or '?'}) ; il n'est jamais écrit dans ce journal")
         if srv.acces.longueur < acces.MDP_CONSEILLE:
@@ -6802,6 +6825,10 @@ def main(argv=None) -> int:
                          "« off » (défaut) : comme avant ; « essai » : essai solo sur un serveur hébergé sur ce PC (le "
                          "robot prend la zone du joueur même seul, sans gain exigé ni repos, et le suit ; jamais en "
                          "serveur dédié)")
+    ap.add_argument("--proxy-protocol", action="store_true",
+                    help="serveur derrière un relais TCP (HAProxy, Traefik, tunnel d'hébergeur) réglé sur « PROXY "
+                         "protocol v2 » : chaque connexion commence par l'en-tête du relais, qui donne la vraie adresse "
+                         f"du joueur ; une connexion directe est alors refusée (aussi : variable {pp_mod.ENV}=1)")
     ap.add_argument("--robots", type=int, default=1, metavar="N",
                     help=f"nombre de robots (1 à {robot_mod.ROBOTS_MAX}, défaut 1) : un jeu caché par zone tenue, "
                          "environ 1 Go de mémoire chacun (docs/etudes/serveur_jeu_v2.md) ; « --robot hote » : le "
@@ -7048,6 +7075,7 @@ def main(argv=None) -> int:
                           robot_repos=args.robot_repos, robot_journal=args.robot_journal,
                           robot_latence=robot_mod.latence_ok(args.robot_essai_latence),
                           robots=robot_mod.nombre_ok(args.robots), monde_vivant=args.monde_vivant,
+                          proxy_protocol=pp_mod.demande(args.proxy_protocol, os.environ),
                           medailles=not args.no_medailles,
                           coups_joueurs=args.coups_joueurs,
                           ralliement=not args.no_ralliement, porter=not args.no_porter,

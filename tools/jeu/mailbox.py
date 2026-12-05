@@ -648,7 +648,8 @@ ID_MOD_DECORS = "wwmp-decors"           # paquet de contenu des modèles origina
 
 
 MOD_DES_MODELES = {n: "wwmp-decors2" for n in ("fiole", "eclat",                # (0.62.0) les autres : ID_MOD_DECORS
-                                                "fumee", "cercle", "halo", "etoile")}   # effets du 2026-11-20
+                                                "fumee", "cercle", "halo", "etoile",    # effets du 2026-11-20
+                                                "grillage")}                            # 2026-12-05
 
 
 def archive_decor(modele: str, mod: str | None = None) -> str:
@@ -3814,7 +3815,10 @@ class Mailbox:
         if not self.effets_pack:
             raise MailboxError(f"graphic pack v{self.pack} sans les effets du mode Hanteurs (CALL 11, bit 11) : "
                                "réinstalle la v19 du dépôt (tools/install_graphicpack.py), puis relance le jeu")
-        if isinstance(recette, bool) or not isinstance(recette, int) or not 0 <= recette < effets_pack.N_RECETTES:
+        # mod natif 0.66.0 : recettes natives à la suite (sons choisis)
+        n = (effets_pack.N_RECETTES_NATIF if self.version_mod_natif() >= effets_pack.MOD_NATIF
+             else effets_pack.N_RECETTES)
+        if isinstance(recette, bool) or not isinstance(recette, int) or not 0 <= recette < n:
             raise ValueError("effet : recette hors table")
         if not effets_pack.position_ok(pos):
             raise ValueError("effet : position refusée")

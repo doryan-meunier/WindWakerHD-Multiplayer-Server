@@ -2462,7 +2462,7 @@ class HanteurSync:
         if not self.effets_pack_on:
             return False
         jouer = getattr(sm, "effet_pack", None)
-        r = effets_pack.recette_de(quoi)
+        r = effets_pack.recette_de(quoi, int(getattr(sm, "version_mod", lambda: 0)() or 0))
         if jouer is None or r is None or not effets_pack.position_ok(p):
             return False
         res = jouer(p, r, son=self.effets_pack_son)
