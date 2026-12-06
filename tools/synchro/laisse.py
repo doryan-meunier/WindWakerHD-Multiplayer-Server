@@ -349,6 +349,7 @@ class LaisseHote:
         self.essai = False                         # espèces à l'essai permises d'office ici (True, ou des process) ;
                                                    # sinon le ``hlaisse`` du serveur le dit (réglage de la partie)
         self.n_appats = 0                          # attaques demandées par l'appât (carotte rapprochée)
+        self.n_reveils = 0                         # Chuchu possédés cachés dans le sol, sortis d'office
         # capacités des monstres possédés (synchro/capacites.py, CALL 20 du mod natif 0.34.0)
         self.n_capacites_faites = self.n_capacites_sans = self.n_capacites_refus = 0
         self.out: list[dict] = []                  # ``hpilote`` à envoyer au serveur (retour au Hanteur)
@@ -417,6 +418,17 @@ class LaisseHote:
             rot = msg.get("rotY")
             self.msgs[key] = dict(msg, rotY=rot if isinstance(rot, int) and not isinstance(rot, bool) else 0,
                                   _t=self.clock())
+
+    def centres(self, now: float | None = None) -> list:
+        """Positions des Hanteurs qui tiennent une laisse ici (ordres frais). Essai du 2026-12-06 (monstre
+        possédé invisible) : un Link ne connaît pas la position des Hanteurs, donc un monstre possédé loin de tout
+        Link ne recevait plus sa pose ; ces points comptent comme des joueurs pour le filtre de distance."""
+        if not self.enabled:
+            return []
+        now = self.clock() if now is None else now
+        with self._lock:
+            return [list(p) for p in (_pos3(m.get("pos")) for m in self.msgs.values()
+                                      if now - m.get("_t", float("-inf")) <= TIMEOUT) if p is not None]
 
     def _oublier(self, now: float) -> None:
         """Ordres périmés oubliés (sous ``_lock``) : la « fin » d'une possession part à l'autorité du moment ; si
@@ -578,6 +590,9 @@ class LaisseHote:
         def lire(off, taille):
             return ordres_mod.lire_champ(mem, base, off, taille)
 
+        if proc == 206 and pilotage.reveiller_chuchu(mem, base, lire):
+            self.n_reveils += 1
+            self._note(f"{key} : Chuchu possédé caché dans le sol, il sort")
         demande = m.get("pil") in (1, True)
         repli = self._repli(proc, puppets, hp_free, m.get("essai") in (1, True)) if demande else None
         e["pil"] = demande and repli is None

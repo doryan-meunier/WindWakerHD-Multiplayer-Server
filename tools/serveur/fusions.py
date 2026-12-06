@@ -80,7 +80,9 @@ class FusionsServeur:
 
     # -- règles --------------------------------------------------------------------------------------------------------
     def actif(self) -> bool:
-        return (self.on or self.essai) and not self.hanteurs
+        # 2026-12-06 : en mode Hanteurs aussi (entre deux Link : ``a_une_tenue`` écarte les Hanteurs et les Link
+        # possédés) ; ``hanteurs`` n'est plus qu'une information
+        return bool(self.on or self.essai)
 
     @staticmethod
     def a_une_tenue(i: dict | None) -> bool:

@@ -25,8 +25,13 @@ authentifié, il peut se déclarer hôte (case « je suis l'hôte » du lanceur,
 Sans mot de passe, ``hote`` n'est accepté que d'une adresse locale ou de VPN (192.168.x, 10.x,
 Tailscale 100.64/10, Radmin 26.x, Hamachi 25.x…), jamais d'une adresse publique.
 
-Côté client : ``champs_hello(reader, mdp)`` lit le défi (si on a un mot de passe) et renvoie les
-champs à ajouter au hello.
+Côté client : ``champs_hello(reader, mdp, writer=writer)`` lit le défi (si on a un mot de passe) et renvoie les
+champs à ajouter au hello. Il écrit d'abord PREMIER_OCTET (un espace, sans fin de ligne) : certains relais
+(le reverse proxy de NetBird : il regarde si la connexion commence par du TLS) n'ouvrent vers le serveur
+qu'une fois le premier octet du joueur reçu, ou après 5 s ; or ici c'est le serveur qui parle en premier (le
+défi), et le client ne l'attend que DEFI_ATTENTE s : il disait alors bonjour sans preuve (« mot de passe
+requis » avec le bon mot de passe). L'espace se colle devant la ligne du hello, que JSON lit pareil : tout
+serveur, même ancien, l'accepte.
 """
 from __future__ import annotations
 
@@ -53,6 +58,7 @@ CONNEXIONS_MAX = 64               # simultanées, en tout
 SUIVIES_MAX = 10000               # adresses suivies au plus (échecs, blocages) avant ménage
 DEFI_ATTENTE = 4.0                # s : le client attend le défi au plus (serveur sans mot de passe : rien) ;
                                   # Internet : un paquet perdu coûte 1 à 3 s, et le serveur coupe à 5 s (TIMEOUT)
+PREMIER_OCTET = b" "              # écrit par le client avant d'attendre le défi (relais qui attend le joueur)
 ATTENTE_CLIENT = 60.0             # s : le client de jeu attend au moins ça après un mot de passe refusé
 LOCALES = ("127.0.0.1", "::1", "localhost")
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # sans l, i, o, 0, 1 (faciles à confondre)
@@ -250,12 +256,20 @@ async def lire_defi(reader: asyncio.StreamReader, attente: float = DEFI_ATTENTE)
     return None
 
 
-async def champs_hello(reader: asyncio.StreamReader, mdp: str | None, attente: float = DEFI_ATTENTE) -> dict:
+async def champs_hello(reader: asyncio.StreamReader, mdp: str | None, attente: float = DEFI_ATTENTE,
+                       writer: asyncio.StreamWriter | None = None) -> dict:
     """Champs à ajouter au hello : {"auth": …} si on a un mot de passe et que le serveur envoie
-    un défi ; {} sinon (pas de mot de passe : on n'attend rien)."""
+    un défi ; {} sinon (pas de mot de passe : on n'attend rien). ``writer`` : la connexion, pour y écrire
+    PREMIER_OCTET avant d'attendre (un relais peut n'ouvrir vers le serveur qu'au premier octet du joueur)."""
     mdp = nettoyer(mdp)
     if not mdp:
         return {}
+    if writer is not None:
+        try:
+            writer.write(PREMIER_OCTET)
+            await asyncio.wait_for(writer.drain(), attente)
+        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError):
+            pass                                   # connexion déjà perdue : le hello qui suit le dira
     nonce = await lire_defi(reader, attente)
     return {"auth": preuve(mdp, nonce)} if nonce else {}
 

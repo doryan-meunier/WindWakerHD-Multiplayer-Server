@@ -284,6 +284,9 @@ class EnfermementSync:
         self.clock = clock or time.monotonic
         self._lock = threading.Lock()
         self.actuel: dict | None = None      # {id, pos, rayon, salle, stage, room, fin, t}
+        self.vu: dict | None = None          # essai du 2026-12-06 (« la cage, les Hanteurs ne la voient pas ») :
+                                             # enfermement de la zone dont nous ne sommes PAS (Hanteur, Link
+                                             # dehors) : seulement montré (piliers, grillage), jamais armé
         self.a_lacher = False                # fin reçue (ou abandon) : CALL 21 vie 0 au prochain tick
         self.arme = False                    # armé par nous (résultat 1 ou 2 vu)
         self.t = None                        # dernier entretien
@@ -313,11 +316,18 @@ class EnfermementSync:
                 liens = msg.get("liens")
                 p = _pos3(msg.get("pos"))
                 ray, salle, duree, eid = msg.get("rayon"), msg.get("salle"), msg.get("duree"), msg.get("id")
-                if not isinstance(liens, list) or me not in liens or p is None:
+                if not isinstance(liens, list) or p is None:
                     return
                 if not all(isinstance(v, int) and not isinstance(v, bool) for v in (ray, salle, eid)) \
                         or not isinstance(duree, (int, float)) or isinstance(duree, bool):
                     return
+                if me not in liens:                  # pas enfermé : la cage est seulement montrée
+                    self.vu = {"id": eid, "pos": p, "rayon": max(100, min(5000, ray)),
+                               "stage": msg.get("stage"), "room": msg.get("room"),
+                               "fin": now + max(0.0, min(float(DUREE_MAX), float(duree))) + MARGE_FIN}
+                    return
+                if self.vu is not None and self.vu["id"] == eid:
+                    self.vu = None
                 if self.actuel is not None and self.actuel["id"] == eid:
                     return
                 if self.actuel is not None:
@@ -330,6 +340,8 @@ class EnfermementSync:
                 fm = " ou jusqu'à ce que ses monstres soient battus" if msg.get("fin_monstres") in (1, True) else ""
                 self._note(f"un Hanteur t'enferme ! Tu ne peux pas sortir du cercle pendant {int(duree)} s{fm}")
             elif t == "henf_fin":
+                if self.vu is not None and msg.get("id") == self.vu["id"]:
+                    self.vu = None
                 if self.actuel is not None and msg.get("id") == self.actuel["id"]:
                     self.actuel = None
                     self.a_lacher = True
@@ -409,6 +421,17 @@ class EnfermementSync:
         finally:
             self.arme = False
             self.actuel = None
+
+    def montre(self) -> dict | None:
+        """La cage à dessiner (client/decors.py) : celle où l'on est enfermé, sinon celle qu'on voit seulement
+        (jusqu'à sa fin annoncée)."""
+        ac = self.actuel
+        if ac is not None:
+            return ac
+        vu = self.vu
+        if vu is not None and self.clock() >= vu["fin"]:
+            vu = self.vu = None
+        return vu
 
     def enferme(self) -> dict | None:
         """Pour le lanceur : {reste} pendant un enfermement."""

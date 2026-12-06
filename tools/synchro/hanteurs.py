@@ -10,12 +10,13 @@ s'il veut, qui sera Hanteur), la rotation et le barème des points. Quand tout l
 répartit les rôles. Un Hanteur :
 
 * est invisible pour les Link (le serveur ne leur relaie plus sa position, leur client retire son fantôme) ;
-* n'est vu des autres Hanteurs que MANIFESTÉ (champ ``hv`` de son ``state``, ``HanteurSync.champ_hv``) : ni
-  spectateur, ni pendant qu'il pilote un monstre (on voit le monstre), et alors avec la teinte « spectre »
-  (``HanteurSync.visibles`` / ``spectres``, ``commun/couleurs.py``) ;
-* ne voit plus son propre Link (bit ``NO_DRAW`` de ``mNoResetFlg0``, ``Link+0x3B8 & 0x08000000``, lu par
-  ``checkPlayerNoDraw`` en 0x02444E58 [HD-ASM, vérifié dans le RPX par test_hanteurs.TestRpx]) ; sa vie est
-  remontée dès qu'elle baisse (invulnérable) ;
+* est vu des autres Hanteurs (champ ``hv`` de son ``state``, ``HanteurSync.champ_hv``), spectateur ou
+  manifesté, avec la teinte « spectre » (``HanteurSync.visibles`` / ``spectres``, ``commun/couleurs.py``) ;
+  pas pendant qu'il pilote un monstre (on voit le monstre) ;
+* voit son propre Link (demande du 2026-12-05 : invisible pour lui-même, il ne se repérait plus), sauf dans
+  un monstre qu'il pilote : son Link y est caché (bit ``NO_DRAW`` de ``mNoResetFlg0``,
+  ``Link+0x3B8 & 0x08000000``, lu par ``checkPlayerNoDraw`` en 0x02444E58 [HD-ASM, vérifié dans le RPX par
+  test_hanteurs.TestRpx]) ; sa vie est remontée dès qu'elle baisse (invulnérable) ;
 * n'agit pas sur le monde : le serveur ignore tout ce qu'il annonce (progression, coffres, clés, inventaire,
   compteurs, objets, jarres, blocs, coups…) et ne lui donne jamais l'autorité d'une zone ; il reçoit quand même
   la progression des Link (portes, switches) ;
@@ -23,7 +24,7 @@ répartit les rôles. Un Hanteur :
   salle, seulement quand elle est au sol ; « suivi continu » (F8) le recolle dès qu'il est à plus de 400 u ;
 * invoque des monstres (F6, F7 pour changer d'espèce, ou boutons du lanceur) avec des points tenus par le
   serveur : gain passif, gain quand un de ses monstres blesse un Link, gain quand les Link tuent un monstre.
-  Seulement des espèces déjà vues vivantes dans la stage, au moins 500 u de tout Link, jamais pendant une
+  Seulement des espèces déjà vues vivantes dans la stage, au moins 170 u de tout Link, jamais pendant une
   cinématique de l'autorité. Le serveur diffuse ``hspawn`` : chaque PC de la zone crée le même monstre par la
   commande 4 (même position arrondie, donc même clé réseau), et la synchro existante prend le relais (IA chez
   l'autorité de la zone, marionnettes ailleurs ; A1/A2/A3 : il blesse aussi les autres Link).
@@ -59,6 +60,7 @@ import time
 from commun import difficulte as _dif
 from synchro import menu_invocation  # noqa: E402  (menu d'invocation à la manette, mod natif 0.60.0)
 from synchro import capacites, enfermement, laisse, ordres, pilotage, potion, victoire
+from synchro import barre as barre_mod  # noqa: E402  (touches affichées : clavier ou manette)
 from synchro import effets_pack
 from commun import commandes as cmdes
 from commun.protocole import enemy_key, zone_of
@@ -87,6 +89,10 @@ FX_AGE = 1.5                  # client : un effet reçu depuis plus longtemps es
 FX_PAR_S = 2                  # client : au plus 2 fumées par seconde sur ce PC
 FX_FILE = 8                   # client : effets en attente (au-delà, les plus vieux sont jetés)
 FX_LINK_MAX = 3000.0          # client : position reçue d'un Link acceptée à moins de cette distance du nôtre
+CONNUS_MAX = 64               # client : ``hspawn`` gardés (monstre invoqué à recréer après un rechargement)
+RAPPEL_PERIODE = 1.0          # s entre deux vérifications
+RAPPEL_FRAIS = 3.0            # s : liste de l'autorité plus vieille : rien n'est décidé
+RAPPELS_MAX = 3               # rappels d'un même monstre tant qu'il n'a pas été revu ici
 FX_SPAWN_AGE = 10.0           # client : pas de fumée d'invocation pour un ``hspawn`` plus vieux (monstre déjà là)
 JOUEURS_MAX = 8
 
@@ -110,7 +116,8 @@ QUARANTAINE_CLIENT = 3.5      # s : le client attend un peu plus avant de se ré
 KO_DELAI = 3.0                # s à 0 cœur avant de compter un KO (une fée le relève avant)
 DERNIER_COUP = 5.0            # s : le Hanteur crédité du dernier dégât gagne le KO
 GEL_MARGE = 5.0               # s : sans nouvelle du serveur, un Link possédé est rendu après la fin annoncée
-DIST_LINK_MIN = 500.0         # u : pas d'invocation plus près d'un Link
+DIST_LINK_MIN = 170.0         # u : pas d'invocation plus près d'un Link (500 jusqu'au 2026-12-06 : « trop
+                              # chiant », demande : trois fois moins)
 DIST_ATTRIB = 400.0           # u : un monstre invoqué à cette distance d'un Link blessé est la cause
 SNAP_AGE = 2.0                # s : âge maximal d'un snapshot de l'autorité pour attribuer un dégât
 JAMAIS_VU = 12.0              # s : monstre jamais vu chez l'autorité après l'invocation : remboursé
@@ -120,6 +127,9 @@ DEGAT_MAX = 20                # quarts au plus comptés pour une baisse de vie (
 DIFFUSION = 1.0               # s entre deux messages « hanteurs » (état) à chaque joueur
 SUIVI_DIST = 400.0            # u : suivi continu, téléportation au-delà
 SUIVI_PERIODE = 1.0           # s entre deux téléportations de suivi
+COLLE_PROCHE = 6000.0         # u : caméra collée gardée d'une salle à l'autre de la même étape (cases de la mer)
+VOYAGE_PERIODE = 5.0          # s entre deux voyages (suivi vers une autre salle : changement d'étape du jeu)
+VOYAGE_PLUS_TARD = (-3, -7, -8, -9)   # CALL 15 : événement, changement en cours, Link absent, menu : réessayé
 SOL_FENETRE = 0.6             # s : la cible est « au sol » si sa hauteur n'a pas bougé de SOL_DY pendant ce temps
 SOL_DY = 4.0
 CREATION_ESSAIS = 3
@@ -205,8 +215,25 @@ def params_invocation(proc: int, vu: int) -> int | None:
     return None
 
 
+# Demande du 2026-12-06 (« enlève cette restriction aussi » : « pas encore vu vivant ici ») : sans exemplaire vivant
+# vu dans la stage, l'invocation part avec les paramètres « nus » de l'espèce (ceux que ``params_invocation`` donne
+# à un exemplaire quelconque : ni chemin, ni switch, ni scène). Chuchu : 0xFFFFFFFF = comportement 0, vert
+# (create 0x02110E2C : octets 0xFF ramenés à 0). Keese : paramètres non relus, il faut toujours un exemplaire.
+# Le jeu charge lui-même l'archive de l'espèce à la création ([HYPO] : pas vu en jeu dans une stage sans elle).
+PARAMS_LIBRES = {189: 0xFFFFFF00, 188: 0xFFFFFF00, 206: 0xFFFFFFFF, 191: 0xFFFFFF00, 209: 0xFFFFFFFF,
+                 247: 0xFFFFFFEF}
+
+
+def params_stage(proc: int, vu) -> int | None:
+    """Paramètres d'une invocation : ceux de l'exemplaire vivant ``vu`` de la stage s'il y en a un d'utilisable,
+    sinon ceux par défaut de l'espèce (``PARAMS_LIBRES``) ; None : refus."""
+    p = params_invocation(proc, vu) if vu is not None else None
+    return p if p is not None else PARAMS_LIBRES.get(proc)
+
+
 def config_par_defaut() -> dict:
-    return {"liens": 1, "hanteurs": 1, "choisis": [], "rotation": "crawl", "rotation_min": 5,
+    return {"liens": 1, "hanteurs": 1, "joueurs_min": 2, "paliers": [], "choisis": [], "rotation": "crawl",
+            "rotation_min": 5,
             "points": "normal", "especes_hypo": False, "vie_manche": 12, "max_invoques": 6,
             "possession": True, "possession_max": laisse.DUREE,
             "potion": True, "potion_duree": potion.DUREE, "pvp_degats": potion.PVP_DEGATS,
@@ -215,6 +242,44 @@ def config_par_defaut() -> dict:
             "crawl_sans_tueur": "aucun", "crawl_immunite": IMMUNITE_ECHANGE, "crawl_fin_ganon": True,
             "effets": "tous",
             **capacites.defauts(), **enfermement.DEFAUT, **victoire.DEFAUT}
+
+
+# Demande du 2026-12-06 : « plutôt que de mettre le nombre de Link, un réglage pour le nombre minimal de joueurs pour
+# avoir des Hanteurs, puis pouvoir rajouter autant de lignes que l'on veut avec le nombre de Hanteurs si inférieur au
+# nombre choisi ». ``joueurs_min`` : la répartition se fait dès qu'ils sont là (avant : tout le monde est Link).
+# ``paliers`` : lignes [moins_de, hanteurs] = « moins de N joueurs : H Hanteurs » ; la première ligne (par N
+# croissant) qui s'applique gagne ; aucune : ``hanteurs``. Toujours au moins un Link. Ancienne configuration
+# (``liens`` sans ``joueurs_min``) : joueurs_min = liens + hanteurs, sans ligne : rien ne change.
+PALIERS_MAX = 8
+
+
+def valider_paliers(v) -> list:
+    """Lignes [moins_de (2..JOUEURS_MAX + 1), hanteurs (1..JOUEURS_MAX - 1)] triées, une par seuil, bornées."""
+    out = {}
+    if not isinstance(v, list):
+        return []
+    for ligne in v[:4 * PALIERS_MAX]:
+        if isinstance(ligne, dict):
+            ligne = [ligne.get("moins_de"), ligne.get("hanteurs")]
+        if not isinstance(ligne, (list, tuple)) or len(ligne) != 2:
+            continue
+        n, h = ligne
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, h)):
+            continue
+        if 2 <= n <= JOUEURS_MAX + 1 and 1 <= h <= JOUEURS_MAX - 1 and n not in out:
+            out[n] = h
+    return [[n, out[n]] for n in sorted(out)][:PALIERS_MAX]
+
+
+def hanteurs_pour(cfg: dict, n: int) -> int:
+    """Nombre de Hanteurs voulu avec ``n`` joueurs : la première ligne « moins de N » qui s'applique, sinon le
+    nombre normal ; jamais plus de n - 1 (au moins un Link)."""
+    h = cfg.get("hanteurs", 1)
+    for moins_de, hh in cfg.get("paliers") or ():
+        if n < moins_de:
+            h = hh
+            break
+    return max(0, min(int(h), n - 1))
 
 
 def _entier(v, lo: int, hi: int, defaut: int) -> int:
@@ -234,8 +299,15 @@ def valider_config(d) -> dict:
         return c
     c["liens"] = _entier(d.get("liens"), 1, JOUEURS_MAX - 1, c["liens"])
     c["hanteurs"] = _entier(d.get("hanteurs"), 1, JOUEURS_MAX - 1, c["hanteurs"])
-    if c["liens"] + c["hanteurs"] > JOUEURS_MAX:
-        c["hanteurs"] = JOUEURS_MAX - c["liens"]
+    if "joueurs_min" in d:
+        c["joueurs_min"] = _entier(d.get("joueurs_min"), 2, JOUEURS_MAX, 2)
+        c["paliers"] = valider_paliers(d.get("paliers"))
+        c["liens"] = max(1, c["joueurs_min"] - hanteurs_pour(c, c["joueurs_min"]))     # pour l'affichage
+    else:                                       # ancienne configuration : Link + Hanteurs
+        if c["liens"] + c["hanteurs"] > JOUEURS_MAX:
+            c["hanteurs"] = JOUEURS_MAX - c["liens"]
+        c["joueurs_min"] = c["liens"] + c["hanteurs"]
+        c["paliers"] = []
     ch = d.get("choisis")
     if isinstance(ch, str):
         ch = ch.split(",")
@@ -479,7 +551,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
         self.anciens = {p for p in self.anciens if p in presents}
         if not presents:
             return
-        attendus = self.cfg["liens"] + self.cfg["hanteurs"]
+        attendus = self.cfg["joueurs_min"]
         if not self.repartie:
             for pid in presents:
                 if pid not in self.roles:
@@ -494,7 +566,9 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
                     continue
                 nh, nl = len(self._hanteurs()), len(self._liens())
                 choisi = presents[pid] in self.cfg["choisis"]
-                if (choisi or nl >= self.cfg["liens"]) and nh < self.cfg["hanteurs"] and nl >= 1:
+                # le nombre de Hanteurs voulu suit le nombre de joueurs (lignes « moins de N joueurs »)
+                cible = hanteurs_pour(self.cfg, nh + nl + 1)
+                if (choisi or nl >= nh + nl + 1 - cible) and nh < cible and nl >= 1:
                     self.roles[pid] = ROLE_HANTEUR
                     self.points[pid] = 0.0
                     self.anciens.add(pid)
@@ -568,7 +642,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
         ids = sorted(self.noms)
         if not ids:
             return
-        cible = min(self.cfg["hanteurs"], max(0, len(ids) - 1))
+        cible = hanteurs_pour(self.cfg, len(ids))
         choisis = [p for p in ids if self.noms[p] in self.cfg["choisis"]][:cible]
         reste = [p for p in ids if p not in choisis]
         hanteurs = set(choisis) | set(self.rng.sample(reste, max(0, cible - len(choisis))))
@@ -802,7 +876,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
         e = self.etat[pid]
         proc = msg["proc"]
         esp = especes_permises(self.cfg)[proc]
-        params = params_invocation(proc, self.especes[e["stage"]][proc])
+        params = params_stage(proc, self.especes.get(e["stage"], {}).get(proc))
         pos = tuple(float(round(v)) for v in e["pos"])
         key = enemy_key(proc, params, pos)
         self.points[pid] -= esp["cout"]
@@ -851,7 +925,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
         if e.get("ship"):
             return "pas en bateau"
         vu = self.especes.get(stage, {}).get(proc)
-        if vu is None or params_invocation(proc, vu) is None:
+        if params_stage(proc, vu) is None:
             return f"aucun {esp['nom']} vu vivant dans cette stage"
         liens = [o for o in self._liens() if (self.etat.get(o) or {}).get("zone") == zone]
         if not liens:
@@ -873,7 +947,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
             return f"{esp['nom']} : recharge, encore {r:.0f} s"
         if self.points.get(pid, 0.0) < esp["cout"]:
             return f"pas assez de points ({int(self.points.get(pid, 0.0))}/{esp['cout']})"
-        key = enemy_key(proc, params_invocation(proc, vu), tuple(float(round(v)) for v in pos))
+        key = enemy_key(proc, params_stage(proc, vu), tuple(float(round(v)) for v in pos))
         if key in self.invoques:
             return "un monstre est déjà là"
         return ""
@@ -1212,8 +1286,11 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
                 "especes": {str(proc): {"nom": e["nom"], "cout": e["cout"], "recharge": e["recharge"]}
                             for proc, e in esp.items()},
                 "vues": {st: sorted(p for p in procs if p in esp) for st, procs in self.especes.items()},
+                "libres": sorted(p for p in PARAMS_LIBRES if p in esp),     # invocables sans exemplaire vu
                 "rotation": rot, "rotation_dans": dans, "points_bareme": self.cfg["points"],
-                "liens_voulus": self.cfg["liens"], "hanteurs_voulus": self.cfg["hanteurs"],
+                "liens_voulus": self.cfg["joueurs_min"] - hanteurs_pour(self.cfg, self.cfg["joueurs_min"]),
+                "hanteurs_voulus": hanteurs_pour(self.cfg, self.cfg["joueurs_min"]),
+                "joueurs_min": self.cfg["joueurs_min"], "paliers": [list(x) for x in self.cfg["paliers"]],
                 "possession": int(self.cfg["possession"]), "possession_cout": cout_possession(self.cfg),
                 "possession_max": self.cfg["possession_max"],
                 "potion": int(self.cfg["potion"]), "potion_cout": potion.cout_potion(self.cfg, PRESETS),
@@ -1604,7 +1681,7 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
     def resume_lobby(self, now: float | None = None) -> dict:
         v = self.vue_publique(now)
         out = {k: v[k] for k in ("on", "attente", "rotation", "rotation_dans", "points_bareme", "liens_voulus",
-                                 "hanteurs_voulus", "victoire", "crawl", "effets")}
+                                 "hanteurs_voulus", "joueurs_min", "paliers", "victoire", "crawl", "effets")}
         # dépense du clone : réglage qui vaut vraiment (« rien » sur un monde persistant) et s'il est ignoré
         out["potion_depense"] = v["potion_depense"]
         out["depense_ignoree"] = int(bool(self.depense_interdite))
@@ -1923,6 +2000,7 @@ class HanteurSync:
         self.fin_quarantaine = 0.0
         self.especes: dict[int, dict] = {}
         self.vues: dict[str, list[int]] = {}
+        self.libres: list[int] = []         # espèces invocables sans exemplaire vu (serveur du 2026-12-06)
         self.recharges: dict[int, float] = {}
         self.rotation, self.rotation_dans = "aucune", None
         self.victoire: dict = {}            # conditions de victoire (état public du serveur, synchro/victoire.py)
@@ -1935,8 +2013,19 @@ class HanteurSync:
         self.suivi = True                   # suivi continu (F8)
         self.saut_demande = False           # téléportation demandée (F5, bouton)
         self.t_saut = float("-inf")
+        self.t_voyage = float("-inf")       # dernier voyage vers une autre salle (``_voyager``)
+        self.boite_voyage = None            # boîte aux lettres du mod (CALL 15 ALLER), posée à chaque tour
+        self.n_voyages = 0
         self.devient: dict | None = None    # dernier hdevient pas encore appliqué
         self.a_creer: dict[str, dict] = {}  # clé -> {msg, essais, t}
+        # 2026-12-06 (« les mobs invisibles pour celui qui possède, c'est pas que les Chuchu, les Moblin aussi ») :
+        # un monstre invoqué n'était créé qu'UNE fois ici. Jeu rechargé dans la même zone (mort, donc aussi
+        # l'échange de Crawl qui fait de nous le Hanteur) : il disparaissait chez nous pour de bon, le serveur ne
+        # renvoyant son ``hspawn`` qu'à qui CHANGE de zone. On possédait alors un monstre sans corps ici. Les
+        # ``hspawn`` reçus sont gardés : absent chez nous mais vivant chez l'autorité, il est recréé.
+        self.connus: dict[str, dict] = {}   # clé -> {msg, n : rappels faits}
+        self.t_rappel = float("-inf")
+        self.n_rappels = 0
         self.out: list[dict] = []
         self.notes: list[str] = []
         self.touches: Touches | None = None
@@ -1973,6 +2062,8 @@ class HanteurSync:
         self.pil_colle = False              # Link caché déjà recollé sur le monstre depuis le début de la possession
         self.pil_libre = False              # le dernier retour disait « geste en cours »
         self.pil_haut = 0.0                 # volant piloté : commande de hauteur (u, PagePréc / PageSuiv)
+        self.pil_allure = 0                 # allure imposée à notre Link caché (32es ; 0 : libre), mod 0.69.0
+        self.n_allures = 0                  # possessions où l'allure du monstre a été imposée
         self.t_recolle = float("-inf")
         self.n_recollages = 0
         self.pilote_note: str | None = None  # raison du repli déjà annoncée (une note par raison et par possession)
@@ -2055,6 +2146,9 @@ class HanteurSync:
                 self.especes = esp
                 self.vues = {str(s): [int(p) for p in v if isinstance(p, int)]
                              for s, v in (msg.get("vues") or {}).items() if isinstance(v, list)}
+                lib = msg.get("libres")
+                self.libres = [p for p in lib if isinstance(p, int) and not isinstance(p, bool)] \
+                    if isinstance(lib, list) else []
                 self.rotation, self.rotation_dans = msg.get("rotation"), msg.get("rotation_dans")
                 self.victoire, self.t_victoire = victoire.lire(msg.get("victoire")), now
                 self.possession_on = msg.get("possession") in (1, True)
@@ -2149,6 +2243,9 @@ class HanteurSync:
                         and isinstance(msg.get("params"), int) and isinstance(msg.get("room"), int):
                     self.a_creer[key] = {"msg": msg, "essais": 0, "t": float("-inf"), "recu": now,
                                          "recu_mur": time.time()}
+                    if key not in self.connus and len(self.connus) >= CONNUS_MAX:
+                        del self.connus[next(iter(self.connus))]       # le plus ancien
+                    self.connus[key] = {"msg": msg, "n": 0}
             elif t == "hfx":
                 self._recevoir_fx(msg, now)
             elif t == "henf" and self.role == ROLE_HANTEUR and isinstance(msg.get("liens"), list):
@@ -2318,6 +2415,7 @@ class HanteurSync:
                 self.devient = {"role": ROLE_LINK, "raison": "connexion perdue"}
             self.role = ROLE_LINK
             self.a_creer.clear()
+            self.connus.clear()
             self.out.clear()
             self.possede, self.manifeste = None, False
             self.clone, self.envoute, self.liberation = None, None, None   # Link montré au prochain tick
@@ -2567,17 +2665,22 @@ class HanteurSync:
 
     def champ_hv(self, now: float | None = None) -> int | None:
         """Champ ``hv`` du ``state`` (boucle réseau) : 1 quand les autres Hanteurs doivent nous voir, sinon None
-        (champ absent). Vu : Hanteur MANIFESTÉ, libre ou avec un monstre en laisse (il marche à côté). Pas vu :
-        spectateur, clone d'une potion (relayé sous l'identité du Link possédé), possession PILOTÉE (on voit le
-        monstre, pas un Link dedans) ; si l'autorité annonce le repli sur la laisse, on est de nouveau vu."""
-        if not self.hanteur() or not self.manifeste or self.clone is not None:
+        (champ absent). Vu : tout Hanteur, spectateur ou manifesté, libre ou avec un monstre en laisse (il
+        marche à côté). Pas vu : clone d'une potion (relayé sous l'identité du Link possédé), possession
+        PILOTÉE (on voit le monstre, pas un Link dedans) ; si l'autorité annonce le repli sur la laisse, on est
+        de nouveau vu."""
+        if not self.hanteur() or self.clone is not None or self.dans_un_monstre(now):
             return None
-        po = self.possede
-        if po is not None and po.get("pilotage"):
-            vp = self._vue_pilotage(self.clock() if now is None else now)
-            if vp is None or vp.get("etat") != "laisse":
-                return None
         return 1
+
+    def dans_un_monstre(self, now: float | None = None) -> bool:
+        """Vrai : on pilote un monstre possédé (notre Link est dedans : caché chez nous, pas montré aux autres
+        Hanteurs). Faux dès que l'autorité annonce le repli sur la laisse (on marche à côté du monstre)."""
+        po = self.possede
+        if po is None or not po.get("pilotage"):
+            return False
+        vp = self._vue_pilotage(self.clock() if now is None else now)
+        return vp is None or vp.get("etat") != "laisse"
 
     def _vol(self) -> float:
         """Hauteur de vol (u) du monstre piloté au-dessus de notre Link caché ; 0 : marcheur, ou pas de pilotage."""
@@ -2598,6 +2701,26 @@ class HanteurSync:
         self.pil_haut = max(esp.vol_min - esp.vol, min(esp.vol_max - esp.vol, h))
         self._note(f"hauteur de vol : {pilotage.hauteur_vol(esp, self.pil_haut):.0f} u au-dessus de toi")
 
+    def _allure(self, c, allure: int) -> None:
+        """Notre Link caché avance à l'allure du monstre que nous pilotons (mod natif 0.69.0 ; rechargée à chaque
+        tour, rendue dès que le pilotage cesse ; le mod l'éteint seul si le client s'arrête). Jamais fatal."""
+        if not allure and not self.pil_allure:
+            return
+        mb = _boite(c)
+        regler = getattr(mb, "ten_allure", None)
+        if not callable(regler):
+            self.pil_allure = 0
+            return
+        try:
+            ok = regler(allure, pilotage.ALLURE_VIE if allure else 0)
+        except Exception:                       # noqa: BLE001 : jeu fermé : le mod rend la vitesse tout seul
+            ok = False
+        if ok and allure and not self.pil_allure:
+            self.n_allures += 1
+            self._note(f"tu avances à la vitesse du monstre possédé ({allure * 100 // pilotage.ALLURE_UN} % de "
+                       "celle de Link)")
+        self.pil_allure = allure if ok else 0
+
     def _pilotage(self, c, st, mem, base, pid, can, busy, now) -> None:
         """Chaque tick : vitesse du Link caché (pour le ``state``), recollage du Link caché sur le monstre (début
         du pilotage, fin d'un geste, écart trop grand) et prédiction locale de NOTRE marionnette du monstre
@@ -2612,7 +2735,11 @@ class HanteurSync:
             self.pil_vit = self.pil_prev = None
             if pp is not None and getattr(pp, "pilote_local", None) is not None:
                 pp.pilote_local = None
+            self._allure(c, 0)
             return
+        r = self.pilote
+        tenu = r is not None and r["key"] == po["key"] and r["ok"] and now - r["t"] <= pilotage.RETOUR_MAX
+        self._allure(c, pilotage.allure(_proc_cle(po.get("key"))) if tenu else 0)
         prev, self.pil_prev = self.pil_prev, (pos, now)
         self.pil_vit = pilotage.mesurer(prev[0], pos, now - prev[1]) if prev is not None else (0.0, 0.0)
         r = self.pilote
@@ -2738,9 +2865,20 @@ class HanteurSync:
         vrai (le serveur décide : Link proche, recharge)."""
         return True if getattr(self, "enf_on", False) else None
 
+    def potion_menu(self):
+        """La Potion dans le menu d'invocation : None si elle est coupée dans la partie (pas d'entrée), sinon son
+        coût (le serveur décide : points, recharge, Link proche)."""
+        if not getattr(self, "potion_on", False):
+            return None
+        try:
+            return max(0, int(getattr(self, "potion_cout", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
     def _menu_mod(self, mb, stage) -> None:
         """Le menu d'invocation tel que le mod le dessine (zone WWMPMNU1), réécrit seulement s'il a changé."""
-        etat = self.menu.etat(self.especes, self.especes_ici(stage) if stage else [], self.points, self.prison_menu())
+        etat = self.menu.etat(self.especes, self.especes_ici(stage) if stage else [], self.points, self.prison_menu(),
+                              self.potion_menu())
         if etat == self.menu.ecrit or mb is None or not callable(getattr(mb, "menu_ecrire", None)):
             return
         try:
@@ -2750,7 +2888,8 @@ class HanteurSync:
             self._note(f"menu d'invocation : écriture ignorée ({type(exc).__name__}: {exc})")
 
     def especes_ici(self, stage) -> list[int]:
-        return [p for p in sorted(self.especes) if p in self.vues.get(stage, [])]
+        ici = self.vues.get(stage, [])
+        return [p for p in sorted(self.especes) if p in ici or p in self.libres]
 
     # --- commandes (touches, lanceur) -------------------------------------------------------------------
     def regler_commandes(self, d) -> bool:
@@ -2764,7 +2903,7 @@ class HanteurSync:
             self.touches.regler(t)
         try:
             from synchro import barre
-            barre.regler_touches({k: v[0] for k, v in t.items()})
+            barre.regler_touches({k: v[0] for k, v in t.items()}, {k: v[1] for k, v in t.items()})
         except Exception:                # noqa: BLE001 : affichage seulement
             pass
         self._note("commandes du lanceur appliquées : " + ", ".join(
@@ -2790,12 +2929,15 @@ class HanteurSync:
                     return
                 ici = self.especes_ici(stage)
                 actuel = ici[self.choix % len(ici)] if ici else None
-                prison = self.prison_menu()
-                proc = self.menu.action(action, self.especes, ici, actuel, prison)
-                if action == "menu_ok" and proc is None and self.menu.liste(self.especes, ici, prison):
+                prison, fiole = self.prison_menu(), self.potion_menu()
+                proc = self.menu.action(action, self.especes, ici, actuel, prison, fiole)
+                if action == "menu_ok" and proc is None and self.menu.liste(self.especes, ici, prison, fiole):
                     self._note("pas encore vu vivant ici : le serveur le refuse (il faut un exemplaire vivant)")
             if proc == menu_invocation.PRISON:                    # 0.62.0 : la Prison du menu : enfermer
                 self.commande("enfermer", me=me, stage=stage)
+                return
+            if proc == menu_invocation.POTION:                    # 2026-12-06 : la Potion du menu
+                self.commande("potion", me=me, stage=stage)
                 return
             if proc is not None:
                 if proc in ici:
@@ -2893,7 +3035,13 @@ class HanteurSync:
                 else:
                     self.cible = liens[0]
                 self.saut_demande = True
-                self._note(f"tu suis {self.noms.get(self.cible, self.cible)}")
+                # essai du 2026-12-06 (« le mode spectateur, j'ai pas sa pov alors qu'il me met bien je suis
+                # Keros ») : suivre = être spectateur, donc sa vue : suivi continu et caméra collée d'office. Pour
+                # marcher librement (posséder, invoquer) : se manifester.
+                self.suivi = True
+                self.colle = True
+                self._note(f"tu suis {self.noms.get(self.cible, self.cible)} : tu vois par sa caméra (manifeste-toi "
+                           "pour marcher librement)")
             elif action == "suivi":
                 self.suivi = not self.suivi if arg is None else bool(arg)
                 self._note("suivi continu " + ("activé" if self.suivi else "coupé"))
@@ -2917,7 +3065,8 @@ class HanteurSync:
                     return
                 if self.gel_voulu:
                     # collé sur un Link, le monstre naîtrait SUR lui : le serveur refuse toujours (DIST_LINK_MIN)
-                    self._note("caméra collée : décoche-la (ou F8) et éloigne-toi du Link pour invoquer")
+                    self._note("caméra collée au Link suivi : manifeste-toi et éloigne-toi un peu de lui pour "
+                               "invoquer")
                     return
                 if len(self.out) < 8:
                     self.out.append({"type": "hsummon", "proc": proc})
@@ -3003,9 +3152,12 @@ class HanteurSync:
             clone = self.clone = None                # fin jamais reçue : le Hanteur redevient invisible
         gele = bool(getattr(getattr(c, "gel", None), "gele", lambda: False)())
         self.gel_voulu = self._gel_voulu(role, clone, envoute, st, others, busy, now)
-        # Link caché : Hanteur (sauf pendant la potion : il joue un Link visible) ou Link possédé (son corps est joué
-        # par le clone ; il est spectateur)
-        cacher = self.cacher and ((role == ROLE_HANTEUR and clone is None) or envoute is not None)
+        # Link caché : Hanteur DANS un monstre qu'il pilote (on voit le monstre), ou Link possédé (son corps est
+        # joué par le clone ; il est spectateur). Sinon le Hanteur voit son propre Link (les Link, eux, ne le
+        # voient jamais : ``visibles``)
+        cacher = self.cacher and ((role == ROLE_HANTEUR and clone is None
+                                   and (self.dans_un_monstre(now) or self.gel_voulu))   # collé : dessiné SUR lui
+                                  or envoute is not None)
         if not cacher and self.a_montrer and st is not None and mem is not None and can and not busy:
             try:
                 if link_ok(mem, base, pid):          # Link recréé (autre stage) : le bit est déjà parti
@@ -3039,8 +3191,13 @@ class HanteurSync:
                     self.menu.fermer()
                 self.touches.menu_ouvert = self.menu.ouvert
                 actions = self.touches.lire_commandes()
+                au_clavier = bool(actions)
                 try:                                      # combinaisons de manette (mod natif 0.37.0)
-                    actions += self.touches.lire_manette(_boite(c), True)
+                    a_la_manette = self.touches.lire_manette(_boite(c), True)
+                    actions += a_la_manette
+                    # la barre des compétences affiche les touches de ce avec quoi le joueur joue (2026-12-06)
+                    if a_la_manette or au_clavier:
+                        barre_mod.regler_manette(bool(a_la_manette))
                 except Exception as exc:                  # noqa: BLE001 : boîte occupée ou illisible
                     self._note(f"manette : lecture ignorée ({type(exc).__name__}: {exc})")
                 for action in actions:
@@ -3070,6 +3227,7 @@ class HanteurSync:
                     if gele and self.gel_voulu:
                         self._coller(self.cible, st, others, mem, base, pid, can, busy)
                     else:
+                        self.boite_voyage = _boite(c)
                         self._suivre(st, others, mem, base, pid, can, busy, now)
         elif envoute is not None:
             self._vie_envoute(envoute, st, mem, can, busy)
@@ -3091,21 +3249,42 @@ class HanteurSync:
         """Link à geler maintenant ? Link possédé : toujours (sauf en bateau : le bateau a besoin de son Link).
         Hanteur spectateur : caméra collée (``colle`` et suivi continu), Link suivi visible dans NOTRE salle, pas
         manifesté, pas de monstre possédé, pas de potion. Jamais sans état lu (le pack rend de toute façon Link
-        au jeu pendant un événement)."""
+        au jeu pendant un événement). Link suivi À LA BARRE de son bateau (demande du 2026-12-06 : « pouvoir être
+        spectateur en bateau ») : collée d'office avec le suivi continu, sans la case « caméra collée » : à pied
+        ou à la nage, le Hanteur ne suivrait jamais un bateau. ``_meme_lieu`` : aussi d'une case de la mer à la
+        voisine, pour passer la limite avec lui."""
         if not self.actif() or st is None or a_bord(st):
             return False
         if role == ROLE_LINK:
             return envoute is not None
         if role != ROLE_HANTEUR or clone is not None or self.manifeste or self.possede is not None:
             return False
-        if not (self.colle and self.suivi) or self.cible is None or self.roles.get(self.cible) != ROLE_LINK:
+        if not self.suivi or self.cible is None or self.roles.get(self.cible) != ROLE_LINK:
             return False
         if self.cible in self.camoufles:
             return False                            # camouflé (tenue jaune) : pas de caméra collée sur lui
 
         o = others.get(self.cible)
-        return bool(o is not None and o.get("stage") == st.get("stage") and o.get("room") == st.get("room")
-                    and _pos3(o.get("pos")) is not None and not a_bord(o))
+        if o is None or not (self.colle or a_bord(o)):
+            return False
+        return self._meme_lieu(o, st)
+
+    @staticmethod
+    def _meme_lieu(o, st) -> bool:
+        """Le joueur ``o`` est-il là où la caméra collée peut le tenir ? Même salle ; ou, s'il est À LA BARRE de son
+        bateau, même étape et à moins de COLLE_PROCHE u : en mer, une salle est une case de la carte, et le Link
+        collé doit pouvoir passer la limite avec le bateau qu'il suit (le jeu charge la case voisine comme pour un
+        Link qui navigue). Jamais pour un Link à pied : dans un donjon, l'autre salle est derrière une porte, pas
+        chargée (le spectateur est dégelé pour la passer lui-même)."""
+        p = _pos3(o.get("pos")) if isinstance(o, dict) else None
+        if p is None or st is None or o.get("stage") != st.get("stage"):
+            return False
+        if o.get("room") == st.get("room"):
+            return True
+        if not a_bord(o):
+            return False
+        q = _pos3(st.get("pos"))
+        return q is not None and math.dist(p, q) <= COLLE_PROCHE
 
     def _coller(self, qui, st, others, mem, base, pid, can, busy) -> None:
         """Link GELÉ (zone du pack armée par nous) posé chaque tick sur le joueur ``qui`` (clone ou Link suivi),
@@ -3113,7 +3292,7 @@ class HanteurSync:
         o = others.get(qui)
         if o is None or st is None or mem is None or not can or busy or not self.teleport:
             return
-        if o.get("stage") != st.get("stage") or o.get("room") != st.get("room") or a_bord(st):
+        if not self._meme_lieu(o, st) or a_bord(st):
             return
         p = _pos3(o.get("pos"))
         if p is None or math.dist(p, st["pos"]) < 1.0:
@@ -3348,9 +3527,7 @@ class HanteurSync:
         demande = self.saut_demande
         if o.get("stage") != st["stage"] or o.get("room") != st["room"]:
             if demande:
-                self._note(f"{self.noms.get(self.cible, '?')} est dans une autre salle ({o.get('stage')} "
-                           f"{o.get('room')}) : rejoins-le à pied")
-                self.saut_demande = False
+                self._voyager(o, st, can, busy, now)
             return
         pos = _pos3(o.get("pos"))
         if pos is None or busy or not can or mem is None or a_bord(st) or a_bord(o) \
@@ -3369,7 +3546,87 @@ class HanteurSync:
         except Exception as exc:
             self._note(f"téléportation refusée ({type(exc).__name__}: {exc})")
 
+    def _voyager(self, o, st, can, busy, now) -> None:
+        """Suivi DEMANDÉ d'un Link d'une autre salle ou d'une autre étape (demande du 2026-12-06 : en mer, chaque
+        case de la carte est une salle, le Hanteur ne rejoignait jamais des Link partis en bateau). Le jeu change
+        lui-même d'étape vers la salle du Link, à sa position (CALL 15 ALLER du mod natif, comme le chant de
+        ralliement) : la salle est chargée par le jeu, pas de chute dans une salle absente. Seulement sur demande
+        (jamais par le suivi continu), cible à pied et au sol, nous à pied, hors événement. Sans mod natif : la
+        note d'avant (« rejoins-le à pied »)."""
+        nom = self.noms.get(self.cible, '?')
+        stage, room, mb = o.get("stage"), o.get("room"), self.boite_voyage
+        aller = getattr(mb, "robot_aller", None)
+        if not callable(aller) or not isinstance(stage, str) or isinstance(room, bool) \
+                or not isinstance(room, int) or not 0 <= room <= 63:
+            self._note(f"{nom} est dans une autre salle ({stage} {room}) : rejoins-le à pied")
+            self.saut_demande = False
+            return
+        if a_bord(st):
+            self._note(f"{nom} est dans une autre salle ({stage} {room}) : quitte la barre de ton bateau pour "
+                       "être amené près de lui")
+            self.saut_demande = False
+            return
+        if a_bord(o) and not self.suivi:
+            self._note(f"{nom} navigue dans une autre salle ({stage} {room}) : active le suivi continu pour être "
+                       "collé à son bateau, ou redemande quand il aura accosté")
+            self.saut_demande = False
+            return
+        pos = _pos3(o.get("pos"))
+        if pos is None or busy or not can or o.get("busy") in (1, True) \
+                or not (a_bord(o) or self.au_sol(self.cible, now)) or now - self.t_voyage < VOYAGE_PERIODE:
+            return                                  # on réessaiera (demande gardée)
+        rot = o.get("rotY")
+        rot = ((int(rot) + 0x8000) & 0xFFFF) - 0x8000 if isinstance(rot, (int, float)) and not isinstance(rot, bool) \
+            else 0
+        self.t_voyage = now
+        try:
+            code = aller(stage, room, pos=[pos[0], pos[1] + 5.0, pos[2]], angle=rot)
+        except Exception as exc:                    # noqa: BLE001 : pas de zone du mod, position hors bornes
+            self._note(f"{nom} est dans une autre salle ({stage} {room}) : voyage impossible "
+                       f"({type(exc).__name__}) : rejoins-le à pied")
+            self.saut_demande = False
+            return
+        if code == 1:
+            self.saut_demande = False
+            self.n_voyages += 1
+            self._note(f"en route vers {nom} ({stage}, salle {room})")
+        elif code not in VOYAGE_PLUS_TARD:
+            self.saut_demande = False
+            self._note(f"voyage vers {nom} refusé par le jeu ({code}) : rejoins-le à pied")
+
+    def _rappeler(self, c, st, now) -> None:
+        """Monstres invoqués connus, de notre salle, absents chez nous mais vivants dans la liste fraîche d'une
+        autorité distante : remis à créer (sans fumée), ``RAPPELS_MAX`` fois au plus chacun."""
+        if not self.connus or st is None or now - self.t_rappel < RAPPEL_PERIODE:
+            return
+        self.t_rappel = now
+        zone = zone_of(st["stage"], st["room"])
+        try:
+            rt, src, lst, _ep = (getattr(c, "remote_enemies", None) or {}).get(zone, (0.0, None, [], 0))
+        except (TypeError, ValueError):
+            return
+        if src is None or src == getattr(c, "me", None) or time.time() - rt > RAPPEL_FRAIS:
+            return
+        vivants = {e.get("key") for e in lst if isinstance(e, dict) and not e.get("dead")
+                   and not (e.get("max_hp", 0) > 0 and e.get("hp", 1) <= 0)}
+        local = getattr(c.sampler, "local_enemies", None) or {}
+        for key, d in self.connus.items():
+            m = d["msg"]
+            if key in local:
+                d["n"] = 0                   # de nouveau là : un prochain rechargement pourra le rappeler
+                continue
+            if key in self.a_creer or key not in vivants or d["n"] >= RAPPELS_MAX:
+                continue
+            if m.get("stage") != st.get("stage") or m.get("room") != st.get("room") or len(self.a_creer) >= 64:
+                continue
+            d["n"] += 1
+            self.n_rappels += 1
+            self.a_creer[key] = {"msg": dict(m, rappel=1), "essais": 0, "t": float("-inf"), "recu": now,
+                                 "recu_mur": time.time()}
+            self._note(f"monstre invoqué absent chez toi (jeu rechargé) : recréé ({key})")
+
     def _creer(self, c, st, busy, now) -> None:
+        self._rappeler(c, st, now)
         if not self.a_creer:
             return
         sm = c.sampler

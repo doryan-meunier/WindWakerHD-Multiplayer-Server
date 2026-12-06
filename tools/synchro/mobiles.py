@@ -667,9 +667,13 @@ class MobileSync:
                 self._lifts_apply(mem, now, objs["lifts"], link_pos, ok_write)
 
     def _index(self, mem, actors) -> dict:
-        """Lecture des objets de la salle, rangés par clé (clés en double : ignorées, note unique)."""
+        """Lecture des objets de la salle, rangés par clé. Clés en double (essai à trois du 2026-12-06 : deux blocs
+        EMPILÉS, mêmes paramètres et même x / z, étaient ignorés tous les deux, donc jamais synchronisés) :
+        départagées par la hauteur du fichier de stage (suffixe « :y<hauteur> », seulement pour ces objets-là : les
+        autres clés ne changent pas) ; encore en double, ou bloc à chemin (sa position dépend des switches au
+        chargement) : ignorées, note unique."""
         out = {"blocks": {}, "flowers": {}, "lifts": {}}
-        dup: dict[str, int] = {}
+        dup: dict[str, list] = {}
         for a in actors:
             if len(a) < 7:
                 continue
@@ -685,6 +689,10 @@ class MobileSync:
                 if o is None or o["pid"] != pid:
                     continue
                 k, tab = block_key(o["room"], o["params"], o["prmz"], o["type"], o["home"]), out["blocks"]
+                if block_has_path(o["params"], o["prmz"], o["type"]):
+                    home = None                     # bloc à chemin : hauteur pas stable d'un PC à l'autre
+                else:
+                    home = o["home"]
             elif proc == PROC_BFLOWER and self.flowers_on:
                 o = read_flower(mem, base)
                 if o is None or o["pid"] != pid:
@@ -698,13 +706,33 @@ class MobileSync:
             else:
                 continue
             o["key"] = k
-            dup[k] = dup.get(k, 0) + 1
+            dup.setdefault(k, []).append((o, tab, home))
             tab[k] = o
-        for k, n in dup.items():
-            if n > 1:
-                for tab in out.values():
-                    tab.pop(k, None)
-                self._once(("double", k), f"objets mobiles : {n} objets avec la même clé {k} : ignorés")
+        for k, items in dup.items():
+            if len(items) < 2:
+                continue
+            for tab in out.values():
+                tab.pop(k, None)
+            par_y: dict[str, list] = {}
+            reste = 0
+            for o, tab, home in items:
+                try:
+                    y = float(home[1])
+                    if not math.isfinite(y) or abs(y) >= 1e6:
+                        raise ValueError
+                except (TypeError, ValueError, IndexError):
+                    reste += 1
+                    continue
+                par_y.setdefault(f"{k}:y{round(y / 10) * 10:.0f}", []).append((o, tab))
+            for k2, memes in par_y.items():
+                if len(memes) == 1 and len(k2) <= KEY_MAX:
+                    o, tab = memes[0]
+                    o["key"] = k2
+                    tab[k2] = o
+                else:
+                    reste += len(memes)
+            if reste:
+                self._once(("double", k), f"objets mobiles : {reste} objets avec la même clé {k} : ignorés")
         return out
 
     @staticmethod

@@ -15,7 +15,11 @@ Décisions de l'utilisateur (2026-11-17) :
 * Couleurs : bonnet à la couleur de celui qui déplace, tunique à la couleur de celui qui attaque (les bottes ne sont
   pas teintables : docs/dev/PORTAGE_NATIF.md §3.51).
 * Seulement entre les deux membres du duo, en jeu, même salle ; jamais pendant une cinématique, au menu, porté ou
-  porteur, en course, en mode Hanteurs, ni avec le robot. Fin : 30 s, départ, changement d'étape ou de salle, mort,
+  porteur, en course, ni avec le robot ; en mode Hanteurs : entre deux Link (2026-12-06), jamais un Hanteur ni un
+  Link possédé.
+* **Tournoyante seule** (2026-12-06 : « qu'ils ne puissent pas faire la toupie avec l'épée tout seul sinon stun ;
+  c'est que pour faire la fusion ou quand ils ont fusionné ») : quand la règle des tenues est active, l'attaque
+  tournoyante d'un Link ni fusionné ni dans une paire armée l'ÉTOURDIT (mod natif 0.68.0, gestes.c « seul »). Fin : 30 s, départ, changement d'étape ou de salle, mort,
   cinématique ; les deux Links se séparent à la place du porteur (jamais dans un mur).
 
 VRAIE fusion (2026-11-17, mod natif 0.50.0, docs/dev/PORTAGE_NATIF.md §3.54) : UN SEUL Link, celui du PILOTE (celui

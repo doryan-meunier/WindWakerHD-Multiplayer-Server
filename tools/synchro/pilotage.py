@@ -44,6 +44,14 @@ AVANCE = 0.15              # s : la position imposée ne dépasse jamais la posi
 SUR_VITESSE = 1.5          # × vmax : pas maximal de la position imposée par seconde (rattrapage compris)
 VIT_PLAFOND = 2.0          # × vmax : plafond de la vitesse annoncée (serveur)
 SAUT_MAX = 600.0           # u : saut du Link caché entre deux états au-delà duquel la possession finit (serveur)
+# Essai à trois du 2026-12-06 (« les déplacements en possession, c'est n'importe quoi, faut reprendre la vitesse du
+# monstre possédé ») : le Link caché du pilote courait à la vitesse de Link (17 u par image, 510 u/s) ; le monstre,
+# épinglé sur lui, glissait à cette vitesse ou, plus lent que 510 / SUR_VITESSE, restait en arrière jusqu'au
+# recollage (le Link caché ramené d'un coup sur lui). Le Link caché avance maintenant à ``vmax`` de l'espèce (mod
+# natif 0.69.0 : allure en trente-deuxièmes, ``Mailbox.ten_allure``).
+LINK_VMAX = 510.0          # u/s : course de Link (17 u par image, 30 images par seconde)
+ALLURE_UN, ALLURE_MIN = 32, 6   # trente-deuxièmes (mêmes bornes que le mod : TEN_ALLURE_*)
+ALLURE_VIE = 45            # images (1,5 s) rechargées à chaque tour ; client arrêté : Link retrouve sa vitesse
 RECOLLAGE = 300.0          # u : écart Link caché / monstre au-delà duquel le client recolle le Link caché
 RECOLLAGE_MAX = 3000.0     # u : au-delà, position de retour jugée folle : ni recollage ni prédiction (client)
 RECOLLAGE_SERVEUR = 350.0  # u : un saut > SAUT_MAX est admis s'il arrive à cette distance du monstre (recollage)
@@ -340,6 +348,38 @@ AUTRES: dict[int, Autre] = {
                         "de sa zone"),
 }
 
+# Essai à trois du 2026-12-06 (« parfois quand je contrôle un mob je le vois en invisible », des Chuchu) : un
+# Chuchu attend CACHÉ dans le sol (action 0, sous-état 1, code 0x0210E124) tant que le Link de l'autorité est à
+# plus de son rayon de sortie (f32 +0x444 : ``lfs f12, 0x444(r31)`` puis ``bge`` vers la fin). Possédé loin de
+# tout Link, il ne sortait donc jamais : hors de la liste blanche (sous-états 4..11), rien ne lui était imposé,
+# et le Hanteur promenait son Link caché sans monstre visible. Chez l'autorité, le rayon d'un Chuchu possédé
+# encore caché est porté à ``CC_RAYON_SORTIE`` : son propre code le fait sortir à l'image suivante (animation et
+# son natifs). +0x444 n'est écrit que par son create et lu que là ; il n'est pas remis après la possession (un
+# Chuchu qui se recacherait ressortirait aussitôt : sans conséquence).
+CC_ACTION, CC_SOUS_ETAT, CC_COMPORTEMENT, CC_RAYON = 0x3FC, 0x3FD, 0x3F8, 0x444
+CC_RAYON_SORTIE = 1.0e9
+
+
+def reveiller_chuchu(mem, base: int, lire) -> bool:
+    """Chuchu (déjà relu : procName 206) caché en attente d'un Link : rayon de sortie agrandi. Vrai si écrit.
+    Jamais pour un Chuchu de scène (comportement 2), jamais dans un autre état, jamais sur une valeur illisible
+    ou aberrante."""
+    try:
+        if lire(CC_ACTION, 1) != 0 or lire(CC_SOUS_ETAT, 1) not in (0, 1) \
+                or lire(CC_COMPORTEMENT, 1) not in (0, 1, 3):
+            return False
+        r = mem.try_read(base + CC_RAYON, 4)
+        if r is None or len(r) != 4:
+            return False
+        x = struct.unpack(">f", r)[0]
+        if not math.isfinite(x) or not 0.0 <= x < 1.0e8:
+            return False
+        mem.write(base + CC_RAYON, struct.pack(">f", CC_RAYON_SORTIE))
+        return True
+    except Exception:
+        return False
+
+
 # Preuves RPX de l'étape 2 (adresse, mot attendu) : chaque décalage des conditions ci-dessus est LU ou ÉCRIT par le
 # code de l'espèce, et chaque table de sauts est précédée de sa borne (cmplwi + bgt).
 PREUVES_AUTRES = {
@@ -504,6 +544,22 @@ ETAGE_VOL = 2000.0         # u : un volant n'a pas d'étage ; au-delà, rien n'e
 def espece(proc):
     """Espèce pilotable (``Espece`` du socle ou ``Autre`` de l'étape 2), ou None."""
     return ESPECES.get(proc) or AUTRES.get(proc)
+
+
+def allure(proc) -> int:
+    """Allure du Link caché qui pilote cette espèce, en trente-deuxièmes de la vitesse de Link ; 0 : libre
+    (espèce inconnue, forme « cible » : le monstre n'est pas tenu sur le Link caché, ou espèce aussi rapide que
+    Link)."""
+    esp = espece(proc)
+    if esp is None or forme_cible(proc):
+        return 0
+    try:
+        a = int(round(ALLURE_UN * float(esp.vmax) / LINK_VMAX))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if a >= ALLURE_UN:
+        return 0
+    return max(ALLURE_MIN, a)
 
 
 def a_l_essai() -> list[int]:

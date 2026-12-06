@@ -20,6 +20,10 @@ ACTIONS = frozenset(k for k, _b in TOUCHES_MENU)
 PRISON = 0xFFFE         # (0.62.0) entrée « Prison » : A enferme les Link proches (commande « enfermer ») ; le mod la
                         # dessine avec l'image du paquet « prison.png » et sans coût (natif/mod_wwmp/menu.c MNU_PRISON)
 NOM_PRISON = "Prison"
+POTION = 0xFFFD         # (2026-12-06 : « la potion, je sais pas où tu l'as mise ») entrée « Potion » : A lance la
+                        # potion (commande « potion » : prendre le contrôle du Link le plus proche) ; pas d'image
+                        # dans le mod : son coût dans la bulle, comme un monstre sans portrait
+NOM_POTION = "Potion"
 
 
 def latin1(s: str, n: int) -> bytes:
@@ -34,21 +38,25 @@ class MenuInvocation:
         self.ecrit = None               # dernier état écrit au mod (rien de réécrit s'il n'a pas changé)
 
     @staticmethod
-    def liste(especes: dict, ici, prison=None) -> list[tuple[int, str, int, bool]]:
-        """[(proc, nom, coût, invocable ici)] : les espèces de la partie, par coût puis nom, puis (``prison`` non
-        None : l'enfermement est permis dans la partie ; vrai : possible maintenant) la Prison ; au plus N."""
+    def liste(especes: dict, ici, prison=None, potion=None) -> list[tuple[int, str, int, bool]]:
+        """[(proc, nom, coût, invocable ici)] : les espèces de la partie, par coût puis nom, puis (``potion`` non
+        None : la potion est permise dans la partie, c'est son coût) la Potion, puis (``prison`` non None :
+        l'enfermement est permis dans la partie ; vrai : possible maintenant) la Prison ; au plus N."""
         ici = set(ici or ())
         out = [(p, str(e.get("nom") or "?"), int(e.get("cout") or 0), p in ici) for p, e in especes.items()
-               if p != PRISON]
+               if p not in (PRISON, POTION)]
         out.sort(key=lambda x: (x[2], x[1], x[0]))
+        fin = []
+        if potion is not None:
+            fin.append((POTION, NOM_POTION, max(0, int(potion)), True))
         if prison is not None:
-            out = out[:N - 1] + [(PRISON, NOM_PRISON, 0, bool(prison))]
-        return out[:N]
+            fin.append((PRISON, NOM_PRISON, 0, bool(prison)))
+        return (out[:N - len(fin)] + fin)[:N]
 
-    def action(self, a: str, especes: dict, ici, choisi=None, prison=None) -> int | None:
-        """Une touche du menu. Rend le proc à invoquer (A sur un monstre invocable ici ; PRISON sur la Prison), sinon
-        None. ``choisi`` : proc de l'espèce déjà choisie (F7), où le menu s'ouvre."""
-        lst = self.liste(especes, ici, prison)
+    def action(self, a: str, especes: dict, ici, choisi=None, prison=None, potion=None) -> int | None:
+        """Une touche du menu. Rend le proc à invoquer (A sur un monstre invocable ici ; PRISON sur la Prison,
+        POTION sur la Potion), sinon None. ``choisi`` : proc de l'espèce déjà choisie (F7), où le menu s'ouvre."""
+        lst = self.liste(especes, ici, prison, potion)
         if a == COMMANDE:
             if self.ouvert or not lst:
                 self.ouvert = False
@@ -79,9 +87,9 @@ class MenuInvocation:
     def fermer(self) -> None:
         self.ouvert = False
 
-    def etat(self, especes: dict, ici, points: int, prison=None) -> dict:
+    def etat(self, especes: dict, ici, points: int, prison=None, potion=None) -> dict:
         """Ce que le mod dessine : {ouvert, choix, titre, noms, couts, dispo, procs} (procs : portraits, 0.62.0)."""
-        lst = self.liste(especes, ici, prison) if self.ouvert else []
+        lst = self.liste(especes, ici, prison, potion) if self.ouvert else []
         if not lst:
             return {"ouvert": 0, "choix": 0, "titre": b"", "noms": [], "couts": [], "dispo": 0, "procs": []}
         c = min(self.choix, len(lst) - 1)

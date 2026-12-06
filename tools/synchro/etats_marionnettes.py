@@ -1,4 +1,5 @@
-"""États propres à l'espèce des marionnettes : ailes de Mothula, flamme du Bubble (mod natif 0.29.0, zone WWMPETA1).
+"""États propres à l'espèce des marionnettes : ailes de Mothula, flamme du Bubble (mod natif 0.29.0, zone WWMPETA1),
+électricité des Chuchu bleu et jaune (mod natif 0.67.0).
 
 Le problème (docs/dev/SYNCHRO.md, « Mothula (204) mini-boss à fin locale, ailes non synchronisées », « Bubble (207)
 flamme non synchronisée ») : chez le joueur qui n'a pas l'autorité de la zone, les monstres sont des marionnettes
@@ -15,6 +16,8 @@ Ce module (logique pure, testée sans jeu par tests/test_natif_etats.py) :
     (+4 de l'animation choisie), décalage du corps (+0x4D0) ;
   - Bubble : flamme allumée (émetteur +0x81C non nul et aucun décompte d'extinction +0x40C), allure (+0x3EF) et
     l'image de l'animation de matériau qu'elle choisit ;
+  - Chuchu bleu ou jaune (couleur +0x3F9 = 2 ou 4) : électricité (+0x3FF non nul). Essai à trois du 2026-12-06 :
+    seul le joueur qui tenait la zone la voyait (état et émetteurs tenus par l'execute, sauté chez les autres) ;
 * chez les autres, ``valider`` et ``entree`` donnent l'entrée de l'emplacement de la marionnette dans la zone
   WWMPETA1 ; le jeu l'applique à la place de l'execute sauté, en appelant SES fonctions pour les effets
   (natif/mod_wwmp/etats.c : acteur de l'aile qui tombe et sa particule, allumage, extinction et suivi de la flamme) ;
@@ -29,9 +32,9 @@ from __future__ import annotations
 import math
 import struct
 
-PROC_GM, PROC_BL = 204, 207
-GENRE_MOTHULA, GENRE_BUBBLE = 1, 2
-GENRES = {PROC_GM: GENRE_MOTHULA, PROC_BL: GENRE_BUBBLE}
+PROC_GM, PROC_BL, PROC_CC = 204, 207, 206
+GENRE_MOTHULA, GENRE_BUBBLE, GENRE_CHUCHU = 1, 2, 3
+GENRES = {PROC_GM: GENRE_MOTHULA, PROC_BL: GENRE_BUBBLE, PROC_CC: GENRE_CHUCHU}
 
 # --- Mothula [HD-ASM, relu par tests/test_natif_etats.py TestRpx] ---------------------------------------------------
 GM_BLOC, GM_TAILLE = 0x3D8, 0x104      # une lecture : animations +0x3D8..+0x3E4 jusqu'au décalage +0x4D0..+0x4DB
@@ -40,6 +43,9 @@ GM_ANIMS = {1: 0x3E0, 2: 0x3DC, 3: 0x3E4}   # +0x440 -> animation (sinon +0x3D8)
 # --- Bubble ------------------------------------------------------------------------------------------------------
 BL_BLOC, BL_TAILLE = 0x3D8, 0x38       # animations +0x3D8 / +0x3DC, allure +0x3EF, décompte +0x40C
 BL_ALLURE, BL_DECOMPTE, BL_EMETTEUR = 0x3EF, 0x40C, 0x81C
+# --- Chuchu [HD-ASM : execute 0x0210FE48 (couleur), 0x0210FE84 (état), allumer 0x0210CBC0, éteindre 0x0210CC00] ----
+CC_COULEUR, CC_ELEC = 0x3F9, 0x3FF
+CC_ELECTRIQUES = (2, 4)                # bleu, jaune
 ANIM_IMAGE = 4                         # image (f32) d'une animation de matériau (draw : lfs f1, 4(anim))
 
 ENTREE_TAILLE = 0x14                   # sans le mot « vu » (+0x14, écrit par le jeu)
@@ -89,7 +95,8 @@ def _image(mem, anim: int) -> float:
 
 
 def releve(mem, base: int, proc: int, types2: int = 0) -> list | None:
-    """Chez l'autorité : [genre, a, b, c, image, dx, dy, dz] du Mothula (corps) ou du Bubble à ``base``, ou None
+    """Chez l'autorité : [genre, a, b, c, image, dx, dy, dz] du Mothula (corps), du Bubble ou du Chuchu électrique à
+    ``base``, ou None
     (autre espèce, aile coupée, lecture impossible). ``types2`` : masque des ailes de type 2 de sa salle."""
     if proc == PROC_GM:
         raw = _lire(mem, base + GM_BLOC, GM_TAILLE)
@@ -112,6 +119,11 @@ def releve(mem, base: int, proc: int, types2: int = 0) -> list | None:
         feu = 1 if struct.unpack(">I", em)[0] and decompte == 0 else 0
         anim = struct.unpack_from(">I", raw, (0x3DC if allure else 0x3D8) - BL_BLOC)[0]
         return [GENRE_BUBBLE, feu, allure, 0, _image(mem, anim), 0.0, 0.0, 0.0]
+    if proc == PROC_CC:
+        raw = _lire(mem, base + CC_COULEUR, CC_ELEC - CC_COULEUR + 1)
+        if raw is None or raw[0] not in CC_ELECTRIQUES:
+            return None                             # vert, rouge, sombre : rien à relayer
+        return [GENRE_CHUCHU, 1 if raw[-1] else 0, 0, 0, 0.0, 0.0, 0.0, 0.0]
     return None
 
 
@@ -128,7 +140,7 @@ def valider(et, proc=None) -> list | None:
     if not isinstance(et, list) or len(et) != N:
         return None
     g, a, b, c = et[:4]
-    if not all(_octet(v) for v in (g, a, b, c)) or g not in (GENRE_MOTHULA, GENRE_BUBBLE):
+    if not all(_octet(v) for v in (g, a, b, c)) or g not in (GENRE_MOTHULA, GENRE_BUBBLE, GENRE_CHUCHU):
         return None
     if proc is not None and GENRES.get(proc) != g:
         return None
@@ -137,6 +149,8 @@ def valider(et, proc=None) -> list | None:
     if g == GENRE_MOTHULA and (a > 0xF or b & ~a):
         return None
     if g == GENRE_BUBBLE and (a > 1 or c):
+        return None
+    if g == GENRE_CHUCHU and (a > 1 or b or c):
         return None
     return [g, a, b, c, *(float(v) for v in et[4:])]
 

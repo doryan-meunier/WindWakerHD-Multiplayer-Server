@@ -29,6 +29,8 @@ TEXTES = {
         "monter": "Monter", "descendre": "Descendre", "lacher": "Relâcher",
         "invoquer": "Invoquer", "espece": "Espèce suivante", "posseder": "Posséder",
         "t.epee": "Épée", "t.charge": "Épée chargée", "t.pgup": "PagePréc", "t.pgdn": "PageSuiv",
+        "m.epee": "B", "m.charge": "B tenu", "m.DpadDown": "Bas", "m.DpadUp": "Haut", "m.DpadLeft": "Gauche",
+        "m.DpadRight": "Droite",
         "indisponible": "indisponible", "geste": "geste en cours", "points": "{} pts", "manque": "il faut {} pts",
         "aucune": "aucune espèce ici", "colle": "caméra collée (F8)", "pv": "PV {}/{}", "hanteur": "Hanteur", "solde": "{} points",
         "p.pilote": "piloté", "p.geste": "geste en cours", "p.laisse": "en laisse", "p.attente": "en attente",
@@ -41,6 +43,8 @@ TEXTES = {
         "monter": "Climb", "descendre": "Descend", "lacher": "Release",
         "invoquer": "Summon", "espece": "Next species", "posseder": "Possess",
         "t.epee": "Sword", "t.charge": "Charged sword", "t.pgup": "PageUp", "t.pgdn": "PageDown",
+        "m.epee": "B", "m.charge": "B held", "m.DpadDown": "Down", "m.DpadUp": "Up", "m.DpadLeft": "Left",
+        "m.DpadRight": "Right",
         "indisponible": "unavailable", "geste": "mid-move", "points": "{} pts", "manque": "needs {} pts",
         "aucune": "no species here", "colle": "camera locked (F8)", "pv": "HP {}/{}", "hanteur": "Haunter", "solde": "{} points",
         "p.pilote": "piloted", "p.geste": "mid-move", "p.laisse": "on a leash", "p.attente": "waiting",
@@ -64,18 +68,56 @@ def regler_natif(on: bool) -> None:
 
 
 _reglees: dict = {}
+# 2026-12-06 (« pour les touches, fais en fonction de ce avec quoi il joue ») : la barre affiche les boutons de la
+# MANETTE quand le joueur s'en sert (dernière commande venue d'une combinaison de manette : ``HanteurSync``), les
+# touches du clavier sinon.
+_manette = False
+_reglees_manette: dict = {}
+BOUTONS_COURTS = {"RightStickClick": "R3", "LeftStickClick": "L3", "Plus": "+", "Minus": "-"}
+TOUCHES_MANETTE = {"attaque": "m.epee", "lourde": "m.charge"}     # l'épée du jeu : B
 
 
-def regler_touches(table: dict) -> None:
+def regler_manette(on: bool) -> None:
+    """Le joueur joue à la manette (True) ou au clavier (False) : touches affichées en conséquence."""
+    global _manette
+    _manette = bool(on)
+
+
+def a_la_manette() -> bool:
+    return _manette
+
+
+def combinaison(combo: str, langue: str = "fr") -> str:
+    """« L+DpadDown » -> « L+Bas » (boutons de la Wii U, noms courts)."""
+    out = []
+    for b in str(combo).split("+"):
+        cle = "m." + b
+        out.append(BOUTONS_COURTS.get(b) or (texte(cle, langue) if cle in TEXTES[langue_ok(langue)] else b))
+    return "+".join(out)
+
+
+def regler_touches(table: dict, manette: dict | None = None) -> None:
     """Touches réglées dans le lanceur (onglet Commandes) : {commande: touche} ; celles qui gardent leur défaut
-    restent affichées comme avant (« t.pgup » traduit, etc.)."""
-    global _reglees
+    restent affichées comme avant (« t.pgup » traduit, etc.). ``manette`` : {commande: combinaison} réglées."""
+    global _reglees, _reglees_manette
     _reglees = {k: v for k, v in table.items() if isinstance(k, str) and isinstance(v, str)}
+    if manette is not None:
+        _reglees_manette = {k: v for k, v in manette.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-def touche_de(commande: str) -> str:
-    """Touche affichée d'une commande (« Ctrl+F4 » sur le portage natif ; celle réglée dans le lanceur)."""
+def touche_de(commande: str, langue: str = "fr") -> str:
+    """Touche affichée d'une commande (« Ctrl+F4 » sur le portage natif ; celle réglée dans le lanceur) ; à la
+    manette : sa combinaison (« L+Bas »), B pour l'épée ; sans combinaison : la touche du clavier."""
     c = "posseder" if commande == "lacher" else commande
+    if _manette:
+        if commande in TOUCHES_MANETTE:
+            return TOUCHES_MANETTE[commande]
+        from commun import commandes as cm
+        combo = _reglees_manette.get(c)
+        if combo is None:
+            combo = next((x.manette for x in cm.COMMANDES if x.id == c), "")
+        if combo:
+            return combinaison(combo, langue)
     if c in _reglees:
         from commun import commandes as cm
         defaut = next((x.defaut_clavier(_natif) for x in cm.COMMANDES if x.id == c), None)
@@ -163,7 +205,7 @@ class Memoire:
 
 
 def _case(cle, nom, langue, reste=0.0, duree=0.0, bloque="", memoire=None, detail="", touche=None) -> Case:
-    touche = touche if touche is not None else texte(touche_de(cle.rsplit(".", 1)[-1]), langue)
+    touche = touche if touche is not None else texte(touche_de(cle.rsplit(".", 1)[-1], langue), langue)
     reste = max(0.0, _nombre(reste))
     if reste > 0:
         f = memoire.fraction(cle, reste, _nombre(duree)) if memoire is not None \
@@ -306,6 +348,48 @@ def modele(vue, pv=None, stage=None, langue: str = "fr", hors_possession: bool =
         return None
     m = _libre(vue, stage, langue, memoire)
     return m if m.cases else None
+
+
+# --- barre dessinée DANS le jeu (mod natif 0.70.0, zone WWMPBAR1 ; natif/mod_wwmp/barre.c) -------------------------
+# Essai à trois du 2026-12-06 (« je ne voyais pas l'affichage des compétences en possession ») : la fenêtre posée
+# sur le jeu ne se voit pas en plein écran et n'existe pas sous Linux. Pendant une possession, le mod dessine la
+# barre lui-même (style choisi sur maquettes : ruban en bas, plus petit que le menu d'invocation).
+MOD_N, MOD_NOM, MOD_TOUCHE, MOD_RESTE, MOD_TITRE, MOD_TEMPS = 6, 16, 12, 6, 20, 8
+MOD_ETATS = {PRET: 0, RECHARGE: 1, INDISPONIBLE: 2}
+MOD_PRET = {"fr": "prêt", "en": "ready"}
+
+
+def _latin(s, n: int) -> bytes:
+    return str(s or "").encode("latin-1", "replace")[:n]
+
+
+def etat_mod(m, langue: str = "fr") -> dict | None:
+    """Ce que le mod dessine (``Mailbox.barre_ecrire``) pour ce modèle ; None hors possession (le Hanteur a
+    alors le menu d'invocation). Six cases au plus : « Relâcher » est toujours gardée."""
+    if not isinstance(m, Modele) or m.mode != "possession" or not m.cases:
+        return None
+    langue = langue_ok(langue)
+    cases = list(m.cases)
+    if len(cases) > MOD_N:
+        cases = cases[:MOD_N - 1] + cases[-1:]
+    out = []
+    for c in cases:
+        if c.etat == RECHARGE:
+            reste = f"{c.reste:.1f} s" if c.reste < 100 else f"{int(c.reste)} s"
+        elif c.etat == PRET:
+            reste = MOD_PRET[langue]
+        else:
+            reste = "-"
+        out.append({"nom": _latin(c.nom, MOD_NOM), "touche": _latin(c.touche, MOD_TOUCHE),
+                    "reste": _latin(reste, MOD_RESTE), "etat": MOD_ETATS.get(c.etat, 2),
+                    "frac": int(round(255 * max(0.0, min(1.0, _nombre(c.fraction)))))})
+    pv, pv_max = m.pv if m.pv is not None else (0, 0)
+    if pv_max > 255:                                    # jauge : ramenée à 255 crans
+        pv, pv_max = int(round(255 * pv / pv_max)), 255
+    temps = "" if m.temps is None else f"{int(math.ceil(max(0.0, m.temps)))} s"
+    frac = 0 if m.part_temps is None else max(1, int(round(255 * max(0.0, min(1.0, m.part_temps)))))
+    return {"titre": _latin(m.titre, MOD_TITRE), "pv": pv, "pv_max": pv_max, "temps": _latin(temps, MOD_TEMPS),
+            "temps_frac": frac, "cases": out}
 
 
 # --- placement ---------------------------------------------------------------------------------------------------

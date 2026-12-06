@@ -4437,6 +4437,9 @@ class Server:
             return None
         o = self.players.get(pid)
         i["couleur"] = self.tenues.couleur_de(pid, i)
+        h = self.hanteurs                    # mode Hanteurs : un Link possédé par la potion ne fusionne pas
+        if h is not None and h.possede_par(pid) is not None:
+            i["hanteur"] = True
         i["busy"], i["nc"] = bool(o.busy), bool(o.nc)
         i["course"] = self.courses.coureur(pid) is not None
         return i
@@ -6417,7 +6420,8 @@ async def amain(host: str, port: int, stats: float = 0.0, busy_defer: bool = Tru
         log("objets portés (jarres, pierres, bombes au-dessus du fantôme) : non relayés (--no-carry)")
     if srv.hanteurs is not None:
         c = srv.hanteurs.cfg
-        log(f"MODE HANTEURS : {c['liens']} Link et {c['hanteurs']} Hanteur(s) attendus"
+        log(f"MODE HANTEURS : à partir de {c['joueurs_min']} joueurs, {c['hanteurs']} Hanteur(s)"
+            + "".join(f", {h} si moins de {n} joueurs" for n, h in c["paliers"])
             + (f" (Hanteurs choisis : {', '.join(c['choisis'])})" if c["choisis"] else " (tirés au hasard)")
             + f", rotation {c['rotation']}" + (f" ({c['rotation_min']} min)" if c["rotation"] in ("minuterie", "mixte")
                                                else "")

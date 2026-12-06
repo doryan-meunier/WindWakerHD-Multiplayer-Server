@@ -623,6 +623,13 @@ MEDAILLE_MOD = 57
 # menu d'invocation des Hanteurs (MOD NATIF SEULEMENT, 0.60.0 ; natif/mod_wwmp/menu.c, synchro/menu_invocation.py) :
 # SANS bit : la zone wwmp_mnu (magie « WWMPMNU1 », format 1), 0x160 octets à 0x7400 (0x178 depuis le 0.62.0). Le PC écrit tout, « seq » EN
 # DERNIER ; le mod dessine seulement.
+MAGIC_BAR = b"WWMPBAR1"             # 0.70.0 : barre des compétences du monstre possédé, dessinée dans le jeu
+BAR_FORMAT = 1
+BAR_OFF = 0x7600
+BAR_N, BAR_NOM, BAR_TOUCHE, BAR_RESTE, BAR_TITRE, BAR_TEMPS = 6, 16, 12, 6, 20, 8
+BAR_VIE_MAX = 150
+OFFBAR_SEQ, OFFBAR_MONTRE, OFFBAR_CASES, OFFBAR_DESSINS = 0x0C, 0x10, 0x34, 0x10C
+BAR_MOD = 70
 MAGIC_MNU = b"WWMPMNU1"
 MNU_FORMAT = 1
 MNU_OFF = 0x7400
@@ -637,11 +644,13 @@ MAGIC_GES = b"WWMPGES1"
 GES_FORMAT = 1
 GES_OFF = 0x7580
 OFFG_DEMANDE, OFFG_GESTE, OFFG_PRISE, OFFG_TENIR, OFFG_TOURBILLON = 0x0C, 0x10, 0x1C, 0x38, 0x3A
+OFFG_SEUL = 0x3B                   # 0.68.0 : images pendant lesquelles la tournoyante faite seul étourdit
+GES_SEUL_MAX = 90
 GES_ROULADE, GES_TOURBILLON, GES_ETOURDI = 1, 2, 3
 GES_TB_JEU, GES_TB_INTERDITE, GES_TB_PERMISE = 0, 1, 2     # l'Attaque Tourbillon selon la tenue
 GES_TENIR_MAX = 90                 # images : B tenu pour le jeu (fusion tournoyante armée), rechargé par le PC
 GES_COMPTEURS = ("prise", "en_cours", "roulades", "tourbillons", "refus", "raison", "attente", "tenir_b",
-                 "tourbillon", "retenues", "offerts", "interdits", "etourdis")
+                 "tourbillon", "seul", "retenues", "offerts", "interdits", "etourdis", "seuls")
 GES_MOD = 62
 PROC_MODELE = 0x1F1                # WwmpModel (natif/mod_wwmp/offsets.h WWMP_PROC_MODELE)
 ID_MOD_DECORS = "wwmp-decors"           # paquet de contenu des modèles originaux (natif/decors/paquet)
@@ -665,6 +674,9 @@ def archive_decor(modele: str, mod: str | None = None) -> str:
 # à 0x6F00 : manette partagée, fantôme caché, Link caché, bouclier, bonnet ; « vie » rechargée, cfg EN DERNIER.
 OFFU_FUSION, OFFU_ROLE, OFFU_F_FUSION, OFFU_F_MAGIE, OFFU_D_FUSION, OFFU_D_MAGIE = 0x12, 0x13, 0x1E, 0x1F, 0x23, 0x3C
 TEN_FUS_TOURNOYANTE, TEN_FUS_MEGA_BOMBE = 1, 2
+OFFU_ALLURE = 0x3D                 # 0.69.0 : u8 allure de Link au sol (32es), u8 images de vie
+TEN_ALLURE_UN, TEN_ALLURE_MIN, TEN_ALLURE_VIE_MAX = 32, 6, 90
+TEN_ALLURE_MOD = 69
 TEN_FUS_MOD = 47
 MAGIC_FUS = b"WWMPFUS1"
 FUS_FORMAT = 1
@@ -760,7 +772,7 @@ OUV_N, OUV_ENTREE, OUV_TAILLE = 4, 0x10, 0x80
 OUV_ACTIF, OUV_LUMIERES, OUV_COUVERCLE, OUV_FUMEE, OUV_SOL = 0x1, 0x2, 0x4, 0x8, 0x10
 R_OUV_SANS_GI, R_OUV_EVENEMENT, R_OUV_ABSENT, R_OUV_ETAT, R_OUV_PROCHE, R_OUV_PLEIN = -2, -3, -4, -5, -6, -7
 
-# états des marionnettes (MOD NATIF SEULEMENT, 0.29.0 ; natif/mod_wwmp/etats.c, synchro/etats_marionnettes.py) : zone
+# états des marionnettes (MOD NATIF SEULEMENT, 0.29.0 ; 0.67.0 : Chuchu électrique ; natif/mod_wwmp/etats.c, synchro/etats_marionnettes.py) : zone
 # wwmp_eta (magie « WWMPETA1 », AUCUN bit : la zone trouvée EST la capacité). Une entrée de 0x18 octets par emplacement
 # d'ennemi (même index) : genre, a, b, c, image, décalage (PC, 0x14 octets écrits d'un coup), puis « vu » (jeu).
 MAGIC_ETATS = b"WWMPETA1"
@@ -2443,10 +2455,11 @@ class Mailbox:
         a = self.ges_addr()
         if a is None:
             return {}
-        v = struct.unpack(">5IiIHBx4I", bytes(self.mem.read(a + OFFG_PRISE, 0x30)))
+        v = struct.unpack(">5IiIHBB5I", bytes(self.mem.read(a + OFFG_PRISE, 0x34)))
         return dict(zip(GES_COMPTEURS, v))
 
-    def ges_regler(self, tenir_b: int | None = None, tourbillon: int | None = None) -> bool:
+    def ges_regler(self, tenir_b: int | None = None, tourbillon: int | None = None,
+                   seul: int | None = None) -> bool:
         """``tenir_b`` : images pendant lesquelles B reste tenu pour le jeu si Link charge la tournoyante (fusion
         tournoyante armée ; borné à GES_TENIR_MAX ; 0 : rendu) ; ``tourbillon`` : GES_TB_* (l'Attaque Tourbillon selon
         la tenue). None : inchangé. False sans la zone (mod < 0.62.0)."""
@@ -2456,6 +2469,8 @@ class Mailbox:
         with Mailbox._lock:
             if tenir_b is not None:
                 self.mem.write(a + OFFG_TENIR, struct.pack(">H", max(0, min(GES_TENIR_MAX, int(tenir_b)))))
+            if seul is not None:        # 0.68.0 : tournoyante seule = étourdi pendant ces images (0 : libre)
+                self.mem.write(a + OFFG_SEUL, bytes([max(0, min(GES_SEUL_MAX, int(seul)))]))
             if tourbillon is not None:
                 t = int(tourbillon)
                 self.mem.write(a + OFFG_TOURBILLON, bytes([t if t in (GES_TB_JEU, GES_TB_INTERDITE, GES_TB_PERMISE)
@@ -2492,6 +2507,58 @@ class Mailbox:
             self.mem.write(a + OFFI_VOULUS, bytes(v))
             self.mem.write(a + OFFI_DEMANDE, struct.pack(">I", (dem + 1) & 0xFFFFFFFF or 1))
         return True
+
+    # --- barre des compétences dans le jeu (0.70.0, mod natif seulement, sans bit) --------------------------------
+    def barre_addr(self) -> int | None:
+        """Adresse de la zone ``wwmp_bar`` (magie cherchée une fois, unique, alignée, format attendu) ; None sans
+        elle (mod < 0.70.0, pack Cemu)."""
+        if not self.pack >= V19:
+            return None
+        a = getattr(self, "_bar", None)
+        if a is None:
+            hits = [h for h in self.mem.find_bytes(MAGIC_BAR, self.addr, self.addr + 0x8000, limit=4) if h % 4 == 0]
+            if len(hits) != 1:
+                return None
+            if struct.unpack(">I", bytes(self.mem.read(hits[0] + 8, 4)))[0] != BAR_FORMAT:
+                return None
+            a = self._bar = hits[0]
+        return a
+
+    def barre_ecrire(self, etat: dict | None, vie: int = 90) -> bool:
+        """La barre telle que le mod la dessine (``synchro/barre.etat_mod`` ; None : effacée), puis « seq » ;
+        ``vie`` : images avant qu'elle ne s'efface seule (à recharger). False sans la zone."""
+        a = self.barre_addr()
+        if a is None:
+            return False
+
+        def octet(v):
+            return max(0, min(255, int(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) \
+                and v == v and abs(v) < 1e9 else 0
+
+        def champ(v, n):
+            b = bytes(v)[:n] if isinstance(v, (bytes, bytearray)) else b""
+            return b + b"\0" * (n - len(b))
+        etat = etat if isinstance(etat, dict) else {}
+        cases = [c for c in list(etat.get("cases") or [])[:BAR_N] if isinstance(c, dict)]
+        n = len(cases)
+        corps = bytes([1 if n else 0, n, octet(etat.get("pv")), octet(etat.get("pv_max"))])
+        corps += struct.pack(">H", max(0, min(BAR_VIE_MAX, int(vie))) if n else 0)
+        corps += bytes([octet(etat.get("temps_frac")), 0])
+        corps += champ(etat.get("titre"), BAR_TITRE) + champ(etat.get("temps"), BAR_TEMPS)
+        for c in cases:
+            e = octet(c.get("etat"))
+            corps += champ(c.get("nom"), BAR_NOM) + champ(c.get("touche"), BAR_TOUCHE) \
+                + champ(c.get("reste"), BAR_RESTE) + bytes([e if e <= 2 else 2, octet(c.get("frac"))])
+        corps += bytes(0x24 * (BAR_N - n))
+        with Mailbox._lock:
+            seq, = struct.unpack(">I", bytes(self.mem.read(a + OFFBAR_SEQ, 4)))
+            self.mem.write(a + OFFBAR_MONTRE, corps)
+            self.mem.write(a + OFFBAR_SEQ, struct.pack(">I", (seq + 1) & 0xFFFFFFFF))
+        return True
+
+    def barre_dessins(self) -> int:
+        a = self.barre_addr()
+        return 0 if a is None else struct.unpack(">I", bytes(self.mem.read(a + OFFBAR_DESSINS, 4)))[0]
 
     # --- menu d'invocation des Hanteurs (0.60.0, mod natif seulement, sans bit) ------------------------------------
     def menu_addr(self) -> int | None:
@@ -2604,6 +2671,22 @@ class Mailbox:
             return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255 else 0
         self.mem.write(a + OFFU_DISTANT, bytes([octet(epee), octet(gadget), octet(dos), octet(fusion)]))
         self.mem.write(a + OFFU_D_MAGIE, bytes([octet(magie)]))
+        return True
+
+    def ten_allure(self, allure: int = 0, vie: int = 0) -> bool:
+        """0.69.0 : allure de Link au sol, en trente-deuxièmes de la vitesse du jeu (0 ou 32 : libre), pendant
+        ``vie`` images (le jeu décompte, bornée à TEN_ALLURE_VIE_MAX : à recharger). Le Hanteur qui pilote un
+        monstre avance à la vitesse de ce monstre. False sans la zone ou avec un mod plus ancien."""
+        a = self.ten_addr()
+        if a is None or self.version_mod_natif() < TEN_ALLURE_MOD:
+            return False
+        try:
+            al, v = int(allure), int(vie)
+        except (TypeError, ValueError, OverflowError):
+            al, v = 0, 0
+        if not TEN_ALLURE_MIN <= al < TEN_ALLURE_UN or v <= 0:
+            al, v = 0, 0
+        self.mem.write(a + OFFU_ALLURE, bytes([al, min(v, TEN_ALLURE_VIE_MAX)]))
         return True
 
     def ten_fusion(self, genre: int = 0, role: int = 0, f_fusion: int = 0, f_magie: int = 0) -> bool:
