@@ -47,6 +47,12 @@ difficulté, du deathlink, du monde persistant ; son « state » n'est relayé �
 messages d'une autorité de zone sont acceptés de lui (TYPES_ACCEPTES), tout le reste est ignoré (il ne touche jamais
 la progression, les coffres, l'inventaire ni les compteurs).
 
+Mode Hanteurs (2026-12-06) : le robot reste l'autorité des zones où il y a un Link (un Hanteur ou un Link possédé ne
+compte pas : ``Server.robot_comptes``). Il reçoit l'état de la partie (rôles, sans part personnelle), les ``hspawn``
+de sa zone (à l'invocation, et ceux des monstres encore là quand il y entre) et les ``hlaisse`` des monstres
+possédés ; il renvoie ``hpilote``. Il ne reçoit jamais le ``state`` d'un Hanteur : ses monstres ne visent que les
+Link (et le clone d'une potion, relayé sous l'identité du Link possédé). Seul l'essai solo reste coupé.
+
 Python pur, sans dépendance (serveur dédié autonome) : ``ChoixZone`` (règles 2 et 3), ``Gestionnaire`` (processus).
 """
 from __future__ import annotations
@@ -112,7 +118,8 @@ ESSAI_FPS_MIN = 15.0       # images/s : deux jeux sur le même PC, on tolère un
 ESSAI_PAUSE = 20.0         # s : zone mise de côté après un retour forcé (au lieu d'ECHEC_PAUSE : on réessaie vite)
 LATENCE_MAX = 1000         # ms : --robot-essai-latence au plus
 TYPES_ACCEPTES = {"state", "enemies", "epos", "player_hit", "saisie", "tsw", "drop", "pnj", "lift", "cycle", "rare",
-                  "ping", "robot", "ground_req"}
+                  "ping", "robot", "ground_req",
+                  "hpilote"}     # mode Hanteurs : retour de l'autorité au Hanteur qui pilote un monstre
 DIFFUSION = {"authority", "join", "leave", "regles"}   # messages diffusés aux joueurs que le robot reçoit aussi
 
 

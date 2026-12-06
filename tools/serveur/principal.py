@@ -287,7 +287,9 @@ tirée au hasard et passée à la commande). Elle prend l'autorité de la zone q
 hystérésis), après y être entrée comme non-autorité (marionnettes à jour : pas de doublon), et la rend aux joueurs avant
 de partir ; aucune zone à 2 : « dors ». Jamais un joueur : ni liste, ni lobby, ni place, ni fantôme, ni monde ; seuls
 les messages d'une autorité de zone sont acceptés d'elle. État dans « Administrer le serveur » (« robot » de lire) et le
-lobby. Désactivé avec le mode Hanteurs. --robot essai (serveur hébergé sur le PC du joueur, jamais en dédié) : essai
+lobby. Avec le mode Hanteurs (2026-12-06) : le robot reste l'autorité des zones où il y a un Link ; il reçoit les
+rôles, les monstres invoqués de sa zone et la laisse des monstres possédés, jamais la position d'un Hanteur ; seul
+l'essai solo reste coupé. --robot essai (serveur hébergé sur le PC du joueur, jamais en dédié) : essai
 solo, le robot prend la zone du joueur même seul, sans gain exigé ni repos, et le suit ; --robot-essai-latence MS ajoute
 MS d'aller-retour entre le serveur et le robot (un gérant éloigné).
 Serveur de jeu (docs/etudes/serveur_jeu_v2.md, docs/hotes/SERVEUR_DE_JEU.md) : --robot hote = le serveur est l'hôte de
@@ -639,11 +641,13 @@ class Server:
         # (bandeau des clients, trackeur du lanceur). Essai solo retiré le 2026-11-17 (validé en jeu)
         self.medailles = med_mod.Medailles(on=medailles)
         # joueur robot (serveur/robot.py) : autorité d'UNE zone partagée tenue par une instance sans joueur ; « off » :
-        # rien ne change. Jamais avec le mode Hanteurs (le Link caché du robot serait visé comme celui d'un Hanteur).
+        # rien ne change. Mode Hanteurs (2026-12-06, « le serveur qui fait hôte et le mode Hanteurs aussi ») : permis
+        # pour « auto » et « hote » ; le Link caché du robot n'est jamais visé (client : aggro_step, laisse_step). Seul
+        # l'essai solo (un joueur seul sur son PC) reste coupé avec le mode.
         # --proxy-protocol (serveur/proxy_protocol.py) : chaque connexion commence par l'en-tête v2 du relais
         self.proxy_protocol = bool(proxy_protocol)
-        if robot_mod.actif(robot) and mode_hanteurs:
-            log("robot : désactivé avec le mode Hanteurs (ses monstres viseraient son Link caché)")
+        if robot == "essai" and mode_hanteurs:
+            log("robot : essai solo désactivé avec le mode Hanteurs")
             robot = "off"
         # --robots N (docs/etudes/serveur_jeu_v2.md, J2) : N robots, un par zone, même clé ; « self.robot » : le premier
         # (rang 0 ; avec N = 1, tout est comme avant). L'essai solo n'en a jamais qu'un.
@@ -2087,6 +2091,8 @@ class Server:
             self.robot_rapport(p, msg)
             return
         self._handle(p, msg)
+        if self.hanteurs is not None:
+            self.h_flush()                   # « hpilote » du robot : relayé au Hanteur tout de suite
 
     def robot_rapport(self, p: Player, msg: dict) -> None:
         r = self.robot_de(p)
@@ -2158,7 +2164,11 @@ class Server:
         return out
 
     def robot_centre(self, zone: str) -> list | None:
-        pts = [o.pos for o in self.players.values() if o.joueur and o.zone == zone and o.pos]
+        # mode Hanteurs : le milieu des Link seulement (ni Hanteur, ni Link possédé : ils ne comptent pas non plus
+        # dans robot_comptes)
+        h = self.hanteurs
+        pts = [o.pos for o in self.players.values() if o.joueur and o.zone == zone and o.pos
+               and not (h is not None and h.hors_jeu(o.id))]
         if not pts:
             return None
         return [round(sum(q[i] for q in pts) / len(pts), 1) for i in range(3)]
@@ -2403,8 +2413,8 @@ class Server:
     def admin_robot(self, mode, qui: str = "l'administrateur"):
         """Joueur robot à chaud : True si changé ; un texte (avertissement) si refusé. « off » : la zone tenue est
         rendue aux joueurs tout de suite, le processus arrêté, le robot déconnecté."""
-        if robot_mod.actif(mode) and self.hanteurs is not None:
-            return "robot : impossible avec le mode Hanteurs"
+        if mode == "essai" and self.hanteurs is not None:
+            return "robot : l'essai solo est impossible avec le mode Hanteurs"
         if not self.robot.regler(mode):
             return False
         log(f"robot : « {self.robot.mode} » (changé par {qui})")
@@ -2486,6 +2496,9 @@ class Server:
             self.herbe_push(p, zone)
             if self.hanteurs is not None and p.joueur:
                 self.hanteurs.entree_zone(p.id, zone)   # monstres invoqués encore là : créés chez lui
+            elif self.hanteurs is not None and self.robot_est(p):
+                for m in self.hanteurs.rappels_zone(zone):   # le robot aussi : il va en devenir l'autorité
+                    p.send(m)
         self.salles_gc()
         if zone:
             self.salles_push(p, zone)
@@ -2656,23 +2669,34 @@ class Server:
         changes = h.prendre_changes()
         if h.t_diffusion == float("-inf") and h.noms:
             h.diffuser()
+        etat_robots = False
         for dest, msg in h.prendre_sortie():
             if isinstance(dest, tuple) and dest[0] == "fx":
                 self.h_fx(dest[1], msg, dest[2] if len(dest) > 2 else None)
             elif isinstance(dest, tuple) and dest[0] == "zone":
                 for o in self.members(dest[1]):
-                    if o.joueur:
+                    # le robot de la zone crée lui aussi le monstre invoqué (il en est, ou en sera, l'autorité)
+                    if o.joueur or (msg.get("type") == "hspawn" and self.robot_est(o)):
                         o.send(msg)
             elif isinstance(dest, tuple) and dest[0] == "autorite":
                 # phase 1 (laisse) : à l'autorité de la zone seulement, si elle y est encore (jamais un Hanteur)
                 holder, _e = self.authority.get(dest[1], (None, 0))
                 o = self.players.get(holder) if holder is not None else None
-                if o is not None and o.joueur and o.zone == dest[1] and not h.est_hanteur(o.id):
-                    o.send(msg)
+                if o is not None and self.agit(o) and o.zone == dest[1] and not h.est_hanteur(o.id):
+                    o.send(msg)             # un Link, ou le robot du serveur
             else:
                 o = self.players.get(dest)
                 if o is not None and o.joueur:
                     o.send(msg)
+                if not etat_robots and msg.get("type") == "hanteurs":
+                    # état de la partie (une fois par diffusion) aux robots, sans la part personnelle (« moi ») :
+                    # rôles (un Hanteur n'est jamais visé), Link possédés, réglages de la possession
+                    etat_robots = True
+                    pub = {k: v for k, v in msg.items() if k != "moi"}
+                    for r in self.robots:
+                        rp = self.robot_joueur(r)
+                        if rp is not None:
+                            rp.send(pub)
         if changes:
             zones = {self.players[c].zone for c in changes if c in self.players and self.players[c].zone}
             zones |= {z for z, (holder, _e) in self.authority.items() if holder is not None and h.hors_jeu(holder)}
@@ -2743,8 +2767,8 @@ class Server:
         """Possession complète : retour de l'AUTORITÉ de la zone (un Link, jamais un Hanteur) au Hanteur qui pilote
         un monstre de cette zone. Tout autre expéditeur est ignoré."""
         h = self.hanteurs
-        if h is None or not p.joueur or not p.zone or h.est_hanteur(p.id):
-            return
+        if h is None or not self.agit(p) or not p.zone or h.est_hanteur(p.id):
+            return                          # ``agit`` : un Link, ou le robot du serveur (autorité de la zone)
         holder, _epoch = self.authority.get(p.zone, (None, 0))
         if holder != p.id:
             return
@@ -2831,6 +2855,7 @@ class Server:
             for o in list(self.players.values()):
                 if o.id != p.id and o.role == "jeu":
                     o.send(pour_possede if o.id == cible else vu)
+            self.robot_relais(p, vu)         # robot de la zone : ses monstres visent le clone comme un Link
             return True
         return h.possede_par(p.id) is not None
 

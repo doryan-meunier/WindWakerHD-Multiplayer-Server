@@ -962,6 +962,12 @@ class Partie(ordres.InfluencePartie, potion.PotionPartie, victoire.VictoireParti
                 # « rappel » : le monstre est déjà là pour les autres, pas de fumée d'invocation chez l'arrivant
                 self.sortie.append((pid, dict(self.msg_spawn(key, inv), rappel=1)))
 
+    def rappels_zone(self, zone: str | None) -> list[dict]:
+        """``hspawn`` (marqués « rappel » : sans fumée) des monstres invoqués encore dans ``zone`` : pour le robot
+        du serveur qui y entre (il n'est pas un joueur : ``entree_zone`` ne le connaît pas)."""
+        return [dict(self.msg_spawn(key, inv), rappel=1) for key, inv in self.invoques.items()
+                if zone is not None and inv["zone"] == zone]
+
     # --- effets de fumée ---------------------------------------------------------------------------------
     def _apparition_state(self, pid: int, e: dict, pos, now: float) -> None:
         """State du nouveau Link (échange, rotation) : fumée d'apparition dès qu'il est vraiment là, une fois.
