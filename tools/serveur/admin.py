@@ -34,7 +34,8 @@ BLOCAGE s pour l'administration (hors adresse de ce PC). Aucune commande arbitra
 
 Ce qui l'emporte : config.json (le lanceur l'écrit). Les options de ligne de commande correspondantes (--monde,
 --rando-graine, --rando-reglages, --mode-hanteurs, --hanteurs-config, --max-joueurs, --deathlink, --vie-partagee, --degats,
---pv-monstres, --autorite-preferee, --validation, --robot) ne servent qu'à CRÉER config.json au premier démarrage (migration d'un
+--pv-monstres, --autorite-preferee, --validation, --robot, --robots, --monde-vivant, --coups-joueurs et les --no-…
+des règles : REGLES) ne servent qu'à CRÉER config.json au premier démarrage (migration d'un
 docker-compose.override.yml ; une clé absente d'un ancien config.json est ajoutée depuis l'option) ; ensuite elles
 sont ignorées, avec une ligne dans le journal. « lire » renvoie aussi « autorites » (autorité de chaque zone occupée,
 lot S1), « anomalies » (journal de la validation côté serveur, lot S2) et « robot » (état du joueur robot,
@@ -70,16 +71,25 @@ COMMANDES = ("lire", "ecrire", "redemarrer")
 FORMAT = "wwmp-config"
 
 # clés de config.json ; les autres options du serveur restent celles de la ligne de commande
+# règles de la partie (demande du 2026-12-06 : ne plus rien mettre dans WWMP_OPTIONS) : vrai ou faux ; valeur par
+# défaut = celle du serveur sans option. REGLES_CHAUD se changent sans redémarrer (Server.regle_changer)
+REGLES_CHAUD = ("porter", "tenues", "camouflage", "releve", "ralliement", "bonheur", "coups_joueurs")
+REGLES_REDEMARRAGE = ("courses", "medailles")
+REGLES = REGLES_CHAUD + REGLES_REDEMARRAGE
+REGLES_DEFAUT = {"porter": True, "tenues": True, "camouflage": True, "releve": True, "ralliement": True,
+                 "bonheur": True, "coups_joueurs": False, "courses": True, "medailles": True}
 CLES = ("monde", "rando_graine", "rando_reglages", "mode_hanteurs", "hanteurs", "max_joueurs", "deathlink",
-        "degats", "pv_monstres", "autorite_preferee", "validation", "robot", "vie_partagee")
+        "degats", "pv_monstres", "autorite_preferee", "validation", "robot", "vie_partagee") + REGLES \
+    + ("monde_vivant", "robots")
 A_CHAUD = ("deathlink", "degats", "pv_monstres", "max_joueurs", "hanteurs", "autorite_preferee", "validation", "robot",
-           "vie_partagee")
-AU_REDEMARRAGE = ("monde", "rando_graine", "rando_reglages", "mode_hanteurs")
+           "vie_partagee", "monde_vivant") + REGLES_CHAUD
+AU_REDEMARRAGE = ("monde", "rando_graine", "rando_reglages", "mode_hanteurs", "robots") + REGLES_REDEMARRAGE
 OPTIONS = {"monde": "--monde", "rando_graine": "--rando-graine", "rando_reglages": "--rando-reglages",
            "mode_hanteurs": "--mode-hanteurs", "hanteurs": "--hanteurs-config", "max_joueurs": "--max-joueurs",
            "deathlink": "--deathlink", "degats": "--degats", "pv_monstres": "--pv-monstres",
            "autorite_preferee": "--autorite-preferee", "validation": "--validation", "robot": "--robot",
-           "vie_partagee": "--vie-partagee"}
+           "vie_partagee": "--vie-partagee", "coups_joueurs": "--coups-joueurs", "monde_vivant": "--monde-vivant",
+           "robots": "--robots", **{k: "--no-" + k for k in REGLES if k != "coups_joueurs"}}
 
 
 class ConfigIllisible(Exception):
@@ -206,7 +216,8 @@ def compte(dossier: str, env=None, log=print) -> tuple[str, str, str]:
 def _defauts(max_players: int) -> dict:
     return {"monde": None, "rando_graine": None, "rando_reglages": None, "mode_hanteurs": False, "hanteurs": None,
             "max_joueurs": max_players, "deathlink": False, "degats": 1, "pv_monstres": "off",
-            "autorite_preferee": None, "validation": "journal", "robot": "off", "vie_partagee": False}
+            "autorite_preferee": None, "validation": "journal", "robot": "off", "vie_partagee": False,
+            **REGLES_DEFAUT, "monde_vivant": False, "robots": 1}
 
 
 def valider(d, max_players: int) -> tuple[dict, list[str]]:
@@ -240,7 +251,7 @@ def valider(d, max_players: int) -> tuple[dict, list[str]]:
                     err.append(f"chaîne de réglages du randomizer refusée ({str(e)[:160]})")
                     continue
             out[k] = c or None
-        elif k in ("mode_hanteurs", "deathlink", "vie_partagee"):
+        elif k in ("mode_hanteurs", "deathlink", "vie_partagee", "monde_vivant") or k in REGLES:
             if not isinstance(v, bool):
                 err.append(f"{k} : vrai ou faux attendu")
                 continue
@@ -283,6 +294,12 @@ def valider(d, max_players: int) -> tuple[dict, list[str]]:
                 err.append("robot : off, auto ou hote")
                 continue
             out[k] = v
+        elif k == "robots":
+            from serveur import robot as robot_mod
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= robot_mod.ROBOTS_MAX:
+                err.append(f"nombre de robots : de 1 à {robot_mod.ROBOTS_MAX}")
+                continue
+            out[k] = v
     return out, err
 
 
@@ -315,7 +332,12 @@ def ecrire_config(chemin: str, cfg: dict) -> None:
 
 def options_lignes(args, hcfg) -> dict:
     """Valeurs des options de ligne de commande, rangées comme config.json."""
-    return {"monde": args.monde, "rando_graine": None if getattr(args, "no_rando", False) else args.rando_graine,
+    from serveur import robot as robot_mod
+    regles = {k: bool(getattr(args, "coups_joueurs", False)) if k == "coups_joueurs"
+              else not getattr(args, "no_" + k, False) for k in REGLES}
+    return {**regles, "monde_vivant": bool(getattr(args, "monde_vivant", False)),
+            "robots": robot_mod.nombre_ok(getattr(args, "robots", 1)),
+            "monde": args.monde, "rando_graine": None if getattr(args, "no_rando", False) else args.rando_graine,
             "rando_reglages": args.rando_reglages, "mode_hanteurs": bool(args.mode_hanteurs),
             "hanteurs": hcfg if isinstance(hcfg, dict) else None, "max_joueurs": args.max_joueurs,
             "deathlink": bool(args.deathlink and not args.no_deathlink), "degats": args.degats,
@@ -371,6 +393,12 @@ def preparer(chemin: str, args, defauts_args, hcfg, max_players: int, log=print)
     args.autorite_preferee = cfg["autorite_preferee"]
     args.validation = cfg["validation"]
     args.robot = cfg["robot"]
+    for k in REGLES:
+        if k == "coups_joueurs":
+            args.coups_joueurs = cfg[k]
+        else:
+            setattr(args, "no_" + k, not cfg[k])
+    args.monde_vivant, args.robots = cfg["monde_vivant"], cfg["robots"]
     if cfg["rando_graine"]:
         args.no_rando = False
     return cfg, cfg["hanteurs"]
@@ -522,7 +550,12 @@ def _actuel(srv) -> dict:
             "mode_hanteurs": h is not None, "hanteurs": dict(h.cfg) if h is not None else None,
             "autorite_preferee": pref.valeur if pref is not None else None,
             "validation": srv.valid.mode if getattr(srv, "valid", None) is not None else None,
-            "robot": srv.robot.mode if getattr(srv, "robot", None) is not None else None}
+            "robot": srv.robot.mode if getattr(srv, "robot", None) is not None else None,
+            # règles (ce qui joue vraiment : en mode Hanteurs, certaines sont coupées quoi que dise config.json)
+            **{k: bool(getattr(srv, "coups" if k == "coups_joueurs" else k).on) for k in REGLES
+               if getattr(srv, "coups" if k == "coups_joueurs" else k, None) is not None},
+            "monde_vivant": bool(getattr(getattr(srv, "monde", None), "vivant", False)),
+            "robots": len(getattr(srv, "robots", None) or [None])}
 
 
 def _monde_vue(srv) -> dict | None:
@@ -537,6 +570,7 @@ def _monde_vue(srv) -> dict | None:
 
 def lire(srv, a: Admin, nonce: str) -> dict:
     from commun.protocole import MAX_PLAYERS, VERSION
+    from serveur import robot as robot_mod
     mdp = ""
     clair = acces.lire_fichier(a.mdp_fichier) if a.mdp_fichier else None
     if clair and srv.acces.actif:
@@ -545,6 +579,7 @@ def lire(srv, a: Admin, nonce: str) -> dict:
             "monde": _monde_vue(srv), "mondes": _vue_mondes(a, srv),
             "joueurs": sorted(o.name for o in srv.players.values() if getattr(o, "joueur", False))[:64],
             "version": VERSION, "max_possible": MAX_PLAYERS, "difficulte_on": bool(srv.difficulte_on),
+            "robots_max": robot_mod.ROBOTS_MAX,
             "mdp_partie": mdp, "mdp_modifiable": bool(a.mdp_fichier), "utilisateur": a.utilisateur,
             # lot S1 : autorité de chaque zone occupée (lecture seule ; absent d'un ancien serveur)
             "autorites": srv.autorites_vue() if hasattr(srv, "autorites_vue") else [],
@@ -613,6 +648,7 @@ def ecrire(srv, p, a: Admin, req: dict, nonce: str, log) -> dict:
         log(f"administration : {srv.max_players} joueurs au plus")
         appliques.append("max_joueurs")
     mode_change = "mode_hanteurs" in vals and vals["mode_hanteurs"] != act["mode_hanteurs"]
+    mode_hanteurs_voulu = vals.get("mode_hanteurs", act["mode_hanteurs"])
     if "autorite_preferee" in vals and hasattr(srv, "admin_autorite") \
             and srv.admin_autorite(vals["autorite_preferee"]):
         appliques.append("autorite_preferee")
@@ -624,6 +660,20 @@ def ecrire(srv, p, a: Admin, req: dict, nonce: str, log) -> dict:
             appliques.append("robot")
         elif isinstance(ok_r, str):
             avert.append(ok_r)
+    # règles de la partie : comparées à ce qui joue ; un refus (mode Hanteurs) n'est dit que si la valeur change
+    for k in REGLES_CHAUD:
+        if k in vals and k in act and vals[k] != act[k] and hasattr(srv, "regle_changer") \
+                and not (vals[k] and mode_hanteurs_voulu and k in srv.REGLES_SANS_HANTEURS):
+            refus_r = srv.regle_changer(k, vals[k], "l'administrateur")
+            if refus_r is None:
+                appliques.append(k)
+            elif vals[k] != a.config.get(k):
+                avert.append(refus_r)
+    if "monde_vivant" in vals and vals["monde_vivant"] != act["monde_vivant"] and getattr(srv, "monde", None) is not None:
+        srv.monde.vivant = vals["monde_vivant"]
+        log("administration : monde vivant " + ("activé (l'heure passe aussi sans joueur)" if vals["monde_vivant"]
+                                                else "désactivé"))
+        appliques.append("monde_vivant")
     if req.get("effacer_anomalies") in (1, True) and getattr(srv, "valid", None) is not None:
         srv.valid.effacer()
         log("administration : journal d'anomalies effacé")
@@ -646,6 +696,11 @@ def ecrire(srv, p, a: Admin, req: dict, nonce: str, log) -> dict:
     if "monde" in vals and not monde_change:
         a.config["monde"] = ancien.get("monde")
     if mode_change:
+        redemarrage = True
+    # options lues au démarrage seulement ; le nombre de robots ne compte que si le robot sert
+    if any(k in vals and vals[k] != ancien.get(k) for k in REGLES_REDEMARRAGE):
+        redemarrage = True
+    if "robots" in vals and vals["robots"] != ancien.get("robots") and a.config.get("robot") in ("auto", "hote"):
         redemarrage = True
     rando = any(k in vals and vals[k] != ancien.get(k) for k in ("rando_graine", "rando_reglages"))
     if rando:

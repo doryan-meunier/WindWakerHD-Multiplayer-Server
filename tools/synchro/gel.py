@@ -36,6 +36,10 @@ OFF_CUR_POS = 0x314  # current.pos
 OFF_SPEED = 0x33C    # speed
 OFF_SPEEDF = 0x370   # speedF
 OFF_EYE = 0x37C      # eyePos (échangé avec les deux autres par A3 : même trio)
+# attention_info.position (natif/mod_wwmp/porter.c : AC_ATT_POS). La caméra de poursuite du jeu vise CE point
+# (dCamera_c::attentionPos, décompilation publique), que seul l'execute de Link met à jour : Link gelé, il restait
+# sur place, et la caméra avec (retour du 2026-12-06 : « il a pas ma vue, il est bloqué sur place »)
+OFF_ATT_POS = 0x390
 OFF_PC_ID = 4
 PROC_LINK = 168
 POS_MAX = 1.0e6
@@ -56,6 +60,7 @@ def coller(mem, base: int, pid: int, pos) -> bool:
             return False
         cur = struct.unpack(">3f", bytes(mem.read(base + OFF_CUR_POS, 12)))
         eye = struct.unpack(">3f", bytes(mem.read(base + OFF_EYE, 12)))
+        att = struct.unpack(">3f", bytes(mem.read(base + OFF_ATT_POS, 12)))
     except Exception:
         return False
     if not all(v == v and abs(v) < POS_MAX for v in cur + eye):
@@ -68,6 +73,10 @@ def coller(mem, base: int, pid: int, pos) -> bool:
     mem.write(base + OFF_OLD_POS, struct.pack(">3f", *p))
     mem.write(base + OFF_CUR_POS, struct.pack(">3f", *p))
     mem.write(base + OFF_EYE, struct.pack(">3f", *(a + b for a, b in zip(p, d))))
+    da = tuple(e - c for e, c in zip(att, cur))
+    if not all(v == v and abs(v) < 400.0 for v in da):
+        da = d                                  # point d'attention incohérent : comme les yeux
+    mem.write(base + OFF_ATT_POS, struct.pack(">3f", *(a + b for a, b in zip(p, da))))
     return True
 
 

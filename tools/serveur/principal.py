@@ -4766,76 +4766,12 @@ class Server:
                 self.mp_marquer(rapide=True)
                 log(f"vie partagée {'activée' if on else 'désactivée'} par l'hôte")
                 self.broadcast(self.regles_msg())
-        if "ralliement" in msg:
-            on = msg.get("ralliement") in (1, True)
-            if on and self.hanteurs is not None:
-                p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(),
-                        "msg": "chant de ralliement impossible avec le mode Hanteurs"})
-                return
-            if on != self.ralliement.on:
-                self.ralliement.on = on
-                self.ralliement.vu = True
-                log(f"chant de ralliement {'activé' if on else 'désactivé'} par l'hôte")
-                self.broadcast(self.regles_msg())
-        if "porter" in msg:
-            on = msg.get("porter") in (1, True)
-            if on != self.porter.on:
-                self.porter.on = on
-                self.porter.vu = True
-                log(f"porter un coéquipier {'activé' if on else 'désactivé'} par l'hôte")
-                self.broadcast(self.regles_msg())
-                self.porter_tick(force=True)
-        if "releve" in msg:
-            on = msg.get("releve") in (1, True)
-            if on != self.releve.on:
-                self.releve.on = on
-                self.releve.vu = True
-                log(f"relever un coéquipier {'activé' if on else 'désactivé'} par l'hôte"
-                    + (" (ne joue qu'avec le deathlink, sans la vie partagée)" if on else ""))
-                self.broadcast(self.regles_msg())
-        if "camouflage" in msg:
-            on = msg.get("camouflage") in (1, True)
-            if on != self.camouflage.on:
-                self.camouflage.on = on
-                self.camouflage.vu = True
-                if not on:
-                    self.camouflage_envoyer(self.camouflage.couper())
-                log(f"camouflage de la tenue jaune {'activé' if on else 'désactivé'} par l'hôte"
-                    + (" (joue avec les tenues à pouvoir)" if on else ""))
-                self.broadcast(self.regles_msg())
-        if "bonheur" in msg:
-            on = msg.get("bonheur") in (1, True)
-            if on and self.hanteurs is not None:
-                p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(),
-                        "msg": "Fragments du Bonheur impossibles avec le mode Hanteurs"})
-                return
-            if on != self.bonheur.on:
-                self.bonheur.on = on
-                self.bonheur.vu = True
-                log(f"fragments du Bonheur {'activés' if on else 'désactivés'} par l'hôte")
-                self.broadcast(self.regles_msg())
-        if "tenues" in msg:
-            on = msg.get("tenues") in (1, True)
-            if on != self.tenues.on:
-                self.tenues.on = on
-                self.tenues.vu = True
-                self.tenues.reemettre()
-                self.fusions.on = on            # fusions (partie B) : même règle
-                if not on:
-                    self.fusions_envoyer(self.fusions.couper())
-                log(f"tenues à pouvoir {'activées' if on else 'désactivées'} par l'hôte")
-                self.broadcast(self.regles_msg())
-        if "coups_joueurs" in msg:
-            on = msg.get("coups_joueurs") in (1, True)
-            if on and self.hanteurs is not None:
-                p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(),
-                        "msg": "coups entre joueurs impossibles avec le mode Hanteurs (son PvP reste le sien)"})
-                return
-            if on != self.coups.on:
-                self.coups.on = on
-                self.coups.vu = self.coups.vu or on
-                log(f"coups entre joueurs {'activés' if on else 'désactivés'} par l'hôte (recul seul, aucun dégât)")
-                self.broadcast(self.regles_msg())
+        for nom in self.REGLES_A_CHAUD:
+            if nom in msg:
+                refus = self.regle_changer(nom, msg.get(nom) in (1, True))
+                if refus:
+                    p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(), "msg": refus})
+                    return
         if "difficulte" in msg:
             if not self.difficulte_on:
                 p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(),
@@ -4853,6 +4789,62 @@ class Server:
                 log("difficulté changée par l'hôte : " + dif_mod.texte(d, self.dif_links()))
                 self.dif_diffuser(force=True)
         p.send({"type": "regles_rep", "ok": 1, **self.regles_rep()})
+
+    # règles changées à chaud, par le lanceur de l'hôte (handle_regles_cmd) ou par l'administrateur (serveur/admin.py)
+    REGLES_A_CHAUD = ("ralliement", "porter", "releve", "camouflage", "bonheur", "tenues", "coups_joueurs")
+    REGLES_SANS_HANTEURS = {"ralliement": "chant de ralliement impossible avec le mode Hanteurs",
+                            "bonheur": "Fragments du Bonheur impossibles avec le mode Hanteurs",
+                            "coups_joueurs": "coups entre joueurs impossibles avec le mode Hanteurs (son PvP reste "
+                                             "le sien)"}
+
+    def regle_changer(self, nom: str, on: bool, qui: str = "l'hôte") -> str | None:
+        """Allume ou coupe une règle de REGLES_A_CHAUD. Renvoie le refus (texte), ou None (faite ou déjà ainsi)."""
+        on = bool(on)
+        if on and self.hanteurs is not None and nom in self.REGLES_SANS_HANTEURS:
+            return self.REGLES_SANS_HANTEURS[nom]
+        r = {"ralliement": self.ralliement, "porter": self.porter, "releve": self.releve,
+             "camouflage": self.camouflage, "bonheur": self.bonheur, "tenues": self.tenues,
+             "coups_joueurs": self.coups}[nom]
+        if on == r.on:
+            return None
+        r.on = on
+        r.vu = (r.vu or on) if nom == "coups_joueurs" else True
+        m, f, mp, fp = ("activé", "activée", "activés", "activées") if on else \
+            ("désactivé", "désactivée", "désactivés", "désactivées")
+        if nom == "ralliement":
+            texte = f"chant de ralliement {m} par {qui}"
+        elif nom == "porter":
+            texte = f"porter un coéquipier {m} par {qui}"
+        elif nom == "releve":
+            texte = f"relever un coéquipier {m} par {qui}" \
+                    + (" (ne joue qu'avec le deathlink, sans la vie partagée)" if on else "")
+        elif nom == "camouflage":
+            if not on:
+                self.camouflage_envoyer(self.camouflage.couper())
+            texte = f"camouflage de la tenue jaune {m} par {qui}" + (" (joue avec les tenues à pouvoir)" if on else "")
+        elif nom == "bonheur":
+            texte = f"fragments du Bonheur {mp} par {qui}"
+        elif nom == "tenues":
+            self.tenues.reemettre()
+            self.fusions.on = on            # fusions (partie B) : même règle
+            if not on:
+                self.fusions_envoyer(self.fusions.couper())
+            texte = f"tenues à pouvoir {fp} par {qui}"
+        else:
+            texte = f"coups entre joueurs {mp} par {qui} (recul seul, aucun dégât)"
+        log(texte)
+        self.broadcast(self.regles_msg())
+        if nom == "porter":
+            self.porter_tick(force=True)
+        # serveur dédié : config.json suit (sinon la règle reviendrait au prochain démarrage)
+        a_ = getattr(self, "admin", None)
+        if a_ is not None and a_.config.get(nom) is not None and a_.config.get(nom) != on:
+            a_.config[nom] = on
+            try:
+                a_.enregistrer()
+            except OSError as e:
+                log(f"configuration : {nom} pas enregistré ({e.__class__.__name__})")
+        return None
 
     def regles_rep(self) -> dict:
         return {"deathlink": int(self.morts.on), "vie_partagee": int(self.vies.on),

@@ -339,7 +339,11 @@ def modele(vue, pv=None, stage=None, langue: str = "fr", hors_possession: bool =
     ``hors_possession`` : montrer aussi les commandes hors possession (invocation, possession, boss)."""
     if not isinstance(vue, dict) or vue.get("role") != ROLE_HANTEUR or vue.get("attente"):
         return None
-    if vue.get("clone") is not None or vue.get("victoire"):
+    # partie FINIE seulement (retour du 2026-12-06 : « je n'ai pas la barre de compétences ») : ``victoire`` est le
+    # tableau de la manche, toujours présent en mode Hanteurs ({"mode": "libre", "finie": 0, …}) ; le tester tel
+    # quel cachait la barre pour de bon
+    v = vue.get("victoire")
+    if vue.get("clone") is not None or (isinstance(v, dict) and (v.get("finie") in (1, True) or v.get("camp"))):
         return None
     langue = langue_ok(langue)
     if isinstance(vue.get("possede"), dict):

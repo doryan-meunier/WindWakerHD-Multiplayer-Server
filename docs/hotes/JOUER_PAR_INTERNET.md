@@ -146,6 +146,10 @@ lanceur les retient pour cette adresse. Tu règles alors :
 * le **mode Hanteurs** (on/off) et ses réglages (bouton « Prendre mes réglages Hanteurs ») ;
 * le **nombre de joueurs** max, le **mot de passe de partie** (« Générer » en propose un), le
   **deathlink**, la **difficulté** (dégâts reçus, vie des monstres) ;
+* les **règles de la partie**, par des interrupteurs : vie partagée, totem (porter un coéquipier), tenues à
+  pouvoir, camouflage, relever un coéquipier, chant de ralliement, Fragments du Bonheur, coups entre joueurs
+  (tout de suite) ; courses en bateau et médailles (le serveur redémarre seul) ; monde vivant. Rien à écrire
+  dans le fichier `.env` ni dans la ligne de commande : le serveur garde ces réglages ;
 * le **PC d'autorité préféré** : le pseudo du joueur dont le PC fait tourner les monstres des zones où
   il est (le plus puissant, ou le plus près du serveur), ou `@hote` pour celui qui a coché « Je suis
   l'hôte » ; plusieurs pseudos séparés par des virgules, dans l'ordre. Vide (défaut) : comme avant, le
