@@ -133,7 +133,7 @@ def _court(noms: list[str], n: int) -> str:
 
 
 def _ligne(parties: list[tuple[str, list[str], str]]) -> str:
-    """« Rubis Léa 212 · Monstres Mathis 31 » tenu dans TEXTE_MAX octets (noms raccourcis au besoin)."""
+    """« Rubis Léa 212 · Monstres Marlin 31 » tenu dans TEXTE_MAX octets (noms raccourcis au besoin)."""
     for n in (NOM_MAX, 12, 10, 8, 6, 4, 3):
         t = " · ".join(f"{cat} {_court(g, n)} {v}".rstrip() for cat, g, v in parties)
         t = _latin1(t)

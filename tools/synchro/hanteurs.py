@@ -3042,7 +3042,7 @@ class HanteurSync:
                     self.cible = liens[0]
                 self.saut_demande = True
                 # essai du 2026-12-06 (« le mode spectateur, j'ai pas sa pov alors qu'il me met bien je suis
-                # Keros ») : suivre = être spectateur, donc sa vue : suivi continu et caméra collée d'office. Pour
+                # le coéquipier ») : suivre = être spectateur, donc sa vue : suivi continu et caméra collée d'office. Pour
                 # marcher librement (posséder, invoquer) : se manifester.
                 self.suivi = True
                 self.colle = True

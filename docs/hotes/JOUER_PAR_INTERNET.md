@@ -367,7 +367,7 @@ Le volume (configuration, mondes, mots de passe) est gardé tel quel.
 
 Ton serveur peut aussi **distribuer les mises à jour du mod à tes amis** : leur lanceur les
 propose tout seul à la connexion. Il suffit de copier le paquet signé dans son dossier
-`mises_a_jour` du volume : voir [MISES_A_JOUR.md](https://github.com/doryan-meunier/WindWakerHD-Multiplayer/blob/main/docs/joueurs/MISES_A_JOUR.md), étape 3.
+`mises_a_jour` du volume : voir [MISES_A_JOUR.md](https://github.com/doryan-meunier/WindWakerHD-Multiplayer/blob/main/docs/joueurs/MISES_A_JOUR.md), section 3 (dans le cas normal, les lanceurs prennent le paquet sur GitHub : section 2).
 
 ### Passer au docker-compose.yml seul (serveur installé depuis `serveur_dedie/docker` du dépôt du mod)
 

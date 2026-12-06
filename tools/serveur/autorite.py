@@ -8,7 +8,7 @@ plus près du serveur sur Internet.
 
 Valeur : un à PREF_MAX pseudos séparés par des virgules (ordre de priorité, sans tenir compte des majuscules), ou le
 jeton ``@hote`` : le client lancé avec ``--hote`` (case « Je suis l'hôte » d'un serveur dédié), sinon le client du PC
-du serveur (Héberger sur ce PC). Exemple : « Doryan, @hote ».
+du serveur (Héberger sur ce PC). Exemple : « Dorade, @hote ».
 
 Règles (toutes côté serveur, rien ne change pour un client, ancien ou récent) :
 

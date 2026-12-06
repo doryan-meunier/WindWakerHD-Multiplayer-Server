@@ -363,7 +363,7 @@ def _classement(c) -> list[dict]:
 
 
 def tableau(classement) -> str:
-    """Tableau de fin en une ligne : « Mathis (Link, 120) · Doryan (Hanteur, 300) »."""
+    """Tableau de fin en une ligne : « Marlin (Link, 120) · Dorade (Hanteur, 300) »."""
     return " · ".join(f"{x['nom']} ({'Link' if x['link'] else 'Hanteur'}, {x['score']})"
                       for x in _classement(classement))
 
