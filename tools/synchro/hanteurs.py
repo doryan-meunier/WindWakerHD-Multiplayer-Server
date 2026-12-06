@@ -2036,7 +2036,7 @@ class HanteurSync:
         self.notes: list[str] = []
         self.touches: Touches | None = None
         self.table_commandes: dict | None = None    # touches et manette réglées dans le lanceur (onglet Commandes)
-        self.hist: dict[int, list[tuple[float, float]]] = {}   # joueur -> [(heure, y)]
+        self.hist: dict[int, list[tuple]] = {}   # joueur -> [(heure, y, x, z)] (potion.releve_sol)
         self.n_cache = self.n_vie = self.n_sauts = self.n_crees = 0
         self.a_montrer = False              # NO_DRAW posé par nous : à effacer quand on redevient Link
         self.jeu_attente: tuple[dict, float] | None = None   # redevenu Link : vie et position, jeu libre
@@ -2104,6 +2104,10 @@ class HanteurSync:
         self.colle = False
         self.gel_voulu = False              # ce que tick demande au client (gel_step arme la zone du pack)
         self.n_colle = 0
+        # mod natif 0.72.0 : le MOD colle le Link gelé sur le fantôme du joueur ``colle_qui``, à chaque image (vue
+        # fluide) ; ``colle_mod`` : le client a pu le lui demander (gel_step), le PC ne colle alors plus lui-même
+        self.colle_qui = None
+        self.colle_mod = False
         # phases 3 et 4 (synchro/ordres.py) : gestes envoyés, influence sur les boss
         self.n_gestes: dict[str, int] = {g: 0 for g in ordres.GESTES}
         self.influence_on = False
@@ -2745,7 +2749,10 @@ class HanteurSync:
             return
         r = self.pilote
         tenu = r is not None and r["key"] == po["key"] and r["ok"] and now - r["t"] <= pilotage.RETOUR_MAX
-        self._allure(c, pilotage.allure(_proc_cle(po.get("key"))) if tenu else 0)
+        allure = pilotage.allure(_proc_cle(po.get("key"))) if tenu else 0
+        if tenu and r["libre"] and not pilotage.forme_cible(_proc_cle(po.get("key"))):
+            allure = pilotage.ALLURE_MIN            # geste ou réaction du monstre : le Link caché ne part pas sans lui
+        self._allure(c, allure)
         prev, self.pil_prev = self.pil_prev, (pos, now)
         self.pil_vit = pilotage.mesurer(prev[0], pos, now - prev[1]) if prev is not None else (0.0, 0.0)
         r = self.pilote
@@ -2772,11 +2779,16 @@ class HanteurSync:
                 ecart = math.hypot(pos[0] - r["pos"][0], pos[2] - r["pos"][2])
             else:
                 ecart = math.dist(pos, r["pos"])
-            besoin = not r["libre"] and (not self.pil_colle or fin_geste or ecart > pilotage.RECOLLAGE)
+            if r["libre"]:
+                # geste ou réaction (coup reçu, projeté) : le monstre bouge de lui-même ; le Link caché, donc la
+                # caméra, le suit au lieu de rester où il était (ou de partir au stick)
+                besoin, periode = ecart > pilotage.SUIVI_LIBRE, pilotage.SUIVI_LIBRE_PERIODE
+            else:
+                besoin = not self.pil_colle or fin_geste or ecart > pilotage.RECOLLAGE
+                periode = pilotage.RECOLLAGE_PERIODE
             if fin_geste:
                 self.pil_colle = False              # recollage dû, même si la période n'est pas écoulée
-            if besoin and self.teleport and can and mem is not None \
-                    and now - self.t_recolle >= pilotage.RECOLLAGE_PERIODE:
+            if besoin and self.teleport and can and mem is not None and now - self.t_recolle >= periode:
                 self.pil_colle = True
                 if ecart > 30.0:
                     try:
@@ -3129,9 +3141,7 @@ class HanteurSync:
         can = mem is not None and _writable(mem) and not getattr(c.args, "progress_no_apply", False)
         for p, o in others.items():
             if isinstance(o.get("pos"), list) and len(o["pos"]) == 3:
-                h = [x for x in self.hist.get(p, []) if now - x[0] <= SOL_FENETRE + 0.5]
-                h.append((now, float(o["pos"][1])))
-                self.hist[p] = h[-40:]
+                self.hist[p] = potion.releve_sol(self.hist.get(p, []), o["pos"], now)
         # changement de rôle à appliquer au jeu (une fois)
         with self._lock:
             dev, self.devient = self.devient, None
@@ -3157,6 +3167,7 @@ class HanteurSync:
         if clone is not None and now >= clone["fin"] + 5.0:
             clone = self.clone = None                # fin jamais reçue : le Hanteur redevient invisible
         gele = bool(getattr(getattr(c, "gel", None), "gele", lambda: False)())
+        self.colle_qui = None
         self.gel_voulu = self._gel_voulu(role, clone, envoute, st, others, busy, now)
         # Link caché : Hanteur DANS un monstre qu'il pilote (on voit le monstre), ou Link possédé (son corps est
         # joué par le clone ; il est spectateur). Sinon le Hanteur voit son propre Link (les Link, eux, ne le
@@ -3299,6 +3310,9 @@ class HanteurSync:
         if o is None or st is None or mem is None or not can or busy or not self.teleport:
             return
         if not self._meme_lieu(o, st) or a_bord(st):
+            return
+        self.colle_qui = qui                    # au mod de coller, à chaque image, s'il le sait (gel_step)
+        if self.colle_mod:
             return
         p = _pos3(o.get("pos"))
         if p is None or math.dist(p, st["pos"]) < 1.0:
@@ -3512,9 +3526,7 @@ class HanteurSync:
             self._note(f"changement de rôle : écriture refusée ({type(exc).__name__}: {exc})")
 
     def au_sol(self, p: int, now: float) -> bool:
-        h = [y for t, y in self.hist.get(p, []) if now - t <= SOL_FENETRE]
-        old = [t for t, _y in self.hist.get(p, []) if now - t >= SOL_FENETRE - 0.2]
-        return len(h) >= 3 and bool(old) and max(h) - min(h) <= SOL_DY
+        return potion.sol_stable(self.hist.get(p, []), now)   # pente comprise (même règle que la potion)
 
     def _suivre(self, st, others, mem, base, pid, can, busy, now) -> None:
         if self.cible is None or st is None or not self.teleport:

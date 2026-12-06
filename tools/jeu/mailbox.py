@@ -219,6 +219,8 @@ OFFG_VIE = 0x10                  # PC : durée de vie en images, décomptée par
 OFFG_GELEES = 0x14               # jeu : images où l'execute de Link a été sauté
 OFFG_EVT = 0x18                  # jeu : images laissées au jeu pendant un événement
 GEL_CFG_ON = 1
+OFFG_COLLE = 0x1C                # PC, mod natif 0.72.0 : 1 à 7 = Link gelé collé à chaque image sur ce fantôme
+GEL_COLLE_MOD = 72               # NATIF_VERSION_MOD qui lit ce champ (réservé, à 0, avant ; jamais lu par le pack Cemu)
 GEL_VIE_MAX = 600                # borne du pack (wwmp_gel_borne)
 # --- Possession complète (bit 16 ; mode Hanteurs, synchro/pilotage.py) : zone en fin de pack, trouvée par sa magie.
 # Un emplacement d'ennemi dont le bit 2 de +0x17 est posé est épinglé AVANT et APRÈS l'execute du monstre ; le
@@ -1186,6 +1188,21 @@ class Mailbox:
         else:
             self.mem.w_u32(a + OFFG_VIE, 0)
             self.mem.w_u32(a + OFFG_CFG, 0)
+        return True
+
+    def set_gel_colle(self, emplacement) -> bool:
+        """Link gelé collé par le MOD, à chaque image, sur le fantôme de ``emplacement`` (0 à 6) ; None : plus collé.
+        False sans la zone ou avec un mod plus ancien que 0.72.0 (pack Cemu compris) : le PC colle alors lui-même
+        (synchro/gel.coller, à son rythme)."""
+        a = self.gel_addr()
+        if a is None or self.version_mod_natif() < GEL_COLLE_MOD:
+            return False
+        v = 0
+        if isinstance(emplacement, int) and not isinstance(emplacement, bool) and 0 <= emplacement <= 6:
+            v = emplacement + 1
+        if getattr(self, "_gel_colle", None) != v:
+            self.mem.w_u32(a + OFFG_COLLE, v)
+            self._gel_colle = v
         return True
 
     def gel_counters(self) -> dict:

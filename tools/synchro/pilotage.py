@@ -56,6 +56,12 @@ RECOLLAGE = 300.0          # u : écart Link caché / monstre au-delà duquel le
 RECOLLAGE_MAX = 3000.0     # u : au-delà, position de retour jugée folle : ni recollage ni prédiction (client)
 RECOLLAGE_SERVEUR = 350.0  # u : un saut > SAUT_MAX est admis s'il arrive à cette distance du monstre (recollage)
 RECOLLAGE_PERIODE = 0.7    # s entre deux recollages (client)
+# Retour du 2026-12-06 (« quand le monstre se fait taper, la caméra se déplace alors que je ne peux pas ») : pendant
+# un geste ou une réaction du monstre (retour « libre » : il n'est plus tenu sur le Link caché), le Link caché
+# marchait au stick, et la caméra partait sans le monstre jusqu'au recollage de la fin. Il avance maintenant au
+# plus lent (ALLURE_MIN) et il est ramené sur le monstre dès qu'il s'en écarte de SUIVI_LIBRE.
+SUIVI_LIBRE = 60.0         # u : écart au-delà duquel le Link caché est ramené sur le monstre « libre »
+SUIVI_LIBRE_PERIODE = 0.2  # s entre deux de ces rappels
 PERIODE_RETOUR = 0.1       # s entre deux ``hpilote`` (autorité -> Hanteur) ; lot L3 (A6) : 10 Hz (avant 5)
 RETOUR_MAX = 1.5           # s : un ``hpilote`` plus vieux ne vaut plus (prédiction coupée)
 YEUX = 110.0               # u : hauteur des « yeux » de la carotte au-dessus de son sol [HYPO : Link adulte ~110 u]

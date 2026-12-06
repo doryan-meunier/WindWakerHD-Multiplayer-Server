@@ -895,7 +895,18 @@ def _plan(lg, detail: dict):
         opt = rm.normaliser_options(detail.get("options"), lg)
     except rnd.ErreurRando:
         return None, False
-    return set(rm.Plan(lg, opt).mobiles), True
+    return mobiles_du_plan(lg, opt), True
+
+
+def mobiles_du_plan(lg, opt) -> set:
+    """Index des lieux mélangés par les options ``opt`` (normalisées), parmi les lieux de la logique de base ``lg``.
+    Le plan se calcule avec la logique DE CES OPTIONS (``variante`` : comme le générateur et le serveur) : celle de
+    base n'a pas les cases de départ, et « objets de départ mélangés » y faisait lever « cases de départ
+    introuvables » (retour du 2026-12-06 : « le trackeur ne peut pas s'afficher sur ce PC »). La variante garde les
+    lieux de base aux mêmes index et ajoute les siens à la fin : ceux-là (reçus dès le départ) ne sont pas suivis."""
+    from rando import moteur as rm
+    n = len(lg.lieux)
+    return {i for i in rm.Plan(lg.variante(opt), opt).mobiles if i < n}
 
 
 def contenu_hote(detail, graine, lg=None) -> dict | None:

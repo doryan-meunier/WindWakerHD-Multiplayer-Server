@@ -72,7 +72,8 @@ def _plan(detail: dict):
         opt = rm.normaliser_options(detail.get("options"), lg)
     except rnd.ErreurRando:
         return lg, None, False
-    return lg, set(rm.Plan(lg, opt).mobiles), True
+    from rando import trackeur as trk
+    return lg, trk.mobiles_du_plan(lg, opt), True   # logique des options jouées (objets de départ mélangés)
 
 
 def vue(detail, langue: str = "fr", faits=None) -> dict | None:

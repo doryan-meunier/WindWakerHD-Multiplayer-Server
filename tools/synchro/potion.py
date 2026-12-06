@@ -99,6 +99,7 @@ PLAFOND_MIN, PLAFOND_MAX = 10, 5000
 PLAFOND_MUNITIONS = 10      # flèches et bombes au plus par possession (mode « plafond »)
 ETAT_AGE = 3.0              # s : âge maximal de la position d'un joueur pour décider
 SOL_FENETRE, SOL_DY = 0.6, 4.0
+SOL_PENTE, SOL_JEU = 0.8, 1.0   # pente la plus raide encore « au sol » (hauteur / chemin à plat), et jeu par relevé
 QUARANTAINE_LIBERE = 3.0    # s : après la libération, rien de « monde » n'est accepté du Link libéré (serveur)
 LIBERATION_FENETRE = 15.0   # s : baisse de vie de la libération attendue (JEU_ATTENTE du client + marge)
 HIT_RADIUS = 90.0           # u : lame -> centre du fantôme (comme detect_hits)
@@ -122,11 +123,31 @@ def _pos3(v) -> tuple[float, float, float] | None:
 
 
 def sol_stable(hist, now: float) -> bool:
-    """``hist`` : [(heure, y)] d'un joueur. Vrai s'il est « au sol » : au moins 3 relevés dans les SOL_FENETRE
-    dernières secondes, dont un assez vieux, et une hauteur qui n'a pas bougé de plus de SOL_DY."""
-    ys = [y for t, y in hist if now - t <= SOL_FENETRE]
-    vieux = [t for t, _y in hist if now - t >= SOL_FENETRE - 0.2]
-    return len(ys) >= 3 and bool(vieux) and max(ys) - min(ys) <= SOL_DY
+    """``hist`` : [(heure, y)] ou [(heure, y, x, z)] d'un joueur. Vrai s'il est « au sol » : au moins 3 relevés dans
+    les SOL_FENETRE dernières secondes, dont un assez vieux, et une hauteur qui n'a pas bougé de plus de SOL_DY, OU
+    (relevés avec x et z) une hauteur qui ne change jamais plus vite que SOL_PENTE fois le chemin fait à plat : il
+    marche sur une pente. Un saut ou une chute montent ou descendent plus vite que ça pendant plus de SOL_FENETRE
+    (retour du 2026-12-06 : potion refusée « n'est pas au sol » pour un Link qui marchait sur la colline)."""
+    rel = [h for h in hist if now - h[0] <= SOL_FENETRE]
+    vieux = [h for h in hist if now - h[0] >= SOL_FENETRE - 0.2]
+    if len(rel) < 3 or not vieux:
+        return False
+    ys = [h[1] for h in rel]
+    if max(ys) - min(ys) <= SOL_DY:
+        return True
+    if any(len(h) < 4 for h in rel):
+        return False
+    for a, b in zip(rel, rel[1:]):
+        if abs(b[1] - a[1]) > SOL_PENTE * math.hypot(b[2] - a[2], b[3] - a[3]) + SOL_JEU:
+            return False
+    return True
+
+
+def releve_sol(hist, pos, now: float) -> list:
+    """Historique ``hist`` complété du relevé (heure, y, x, z) de ``pos`` (x, y, z), sans les relevés trop vieux."""
+    h = [x for x in hist if now - x[0] <= SOL_FENETRE + 0.5]
+    h.append((now, float(pos[1]), float(pos[0]), float(pos[2])))
+    return h[-40:]
 
 
 def touches_lame(blade, cibles: dict, rayon: float = HIT_RADIUS) -> list:
@@ -216,11 +237,9 @@ class PotionPartie:
     def possedes(self) -> list[int]:
         return sorted(po["cible"] for po in self.potions.values())
 
-    def _hist(self, pid: int, y: float, now: float) -> None:
+    def _hist(self, pid: int, pos, now: float) -> None:
         e = self.etat.setdefault(pid, {})
-        h = [x for x in e.get("ys", []) if now - x[0] <= SOL_FENETRE + 0.5]
-        h.append((now, y))
-        e["ys"] = h[-40:]
+        e["ys"] = releve_sol(e.get("ys", []), pos, now)
 
     # --- boire ------------------------------------------------------------------------------------------
     def boire(self, pid: int, msg: dict, a_potion, now: float | None = None) -> str:
@@ -371,7 +390,7 @@ class PotionPartie:
         """Un ``state`` vient d'arriver (Partie.state) : historique des hauteurs, dernière position au sol du clone,
         fins (le clone ou le possédé quitte la salle)."""
         if e.get("pos") is not None:
-            self._hist(pid, e["pos"][1], now)
+            self._hist(pid, e["pos"], now)
         po = self.potions.get(pid)
         if po is not None:
             if e.get("zone") != po["zone"]:
