@@ -3,9 +3,10 @@
 Le serveur arbitre et relaie, rien d'autre : premier ``prise`` reçu gagne ; il prévient le porté (``porte``), relaie o,
 et défait le port des deux côtés dès qu'un bout le lâche (pose, lancer, descente, départ, salle, règle coupée).
 
-Refusé (``refus`` au porteur, dont le client fait lâcher le fantôme) : règle coupée, mode Hanteurs, robot, l'un sans la
-fonction ``porter``, pas la même salle, trop loin, cible en cinématique ou pas « portable », cible déjà portée ou
-porteuse, porteur déjà porté ou porteur d'un autre. Deux joueurs qui se soulèvent en même temps : le premier ``prise``
+Refusé (``refus`` au porteur, dont le client fait lâcher le fantôme) : règle coupée, robot, Hanteur ou Link possédé
+(en mode Hanteurs le totem reste permis entre Link), tenue qui n'est ni verte, ni rouge, ni bleue (porteur ou porté),
+l'un sans la fonction ``porter``, pas la même salle, trop loin, cible en cinématique ou pas « portable », cible déjà
+portée ou porteuse, porteur déjà porté ou porteur d'un autre. Deux joueurs qui se soulèvent en même temps : le premier ``prise``
 gagne, l'autre est refusé (son jeu lâche).
 """
 from __future__ import annotations
@@ -19,14 +20,13 @@ class PorterServeur:
     def __init__(self, on: bool = True, clock=time.monotonic):
         self.on = bool(on)
         self.vu = False                      # règle changée au moins une fois (envoyée dans « regles »)
-        self.hanteurs = False
         self.clock = clock
         self.ports: dict[int, dict] = {}     # porteur -> {"porte", "o", "zone", "t"}
         self.journal: list[str] = []
         self.n_ports = 0
 
     def actif(self) -> bool:
-        return self.on and not self.hanteurs
+        return self.on
 
     def porteur_de(self, pid) -> int | None:
         for a, p in self.ports.items():
@@ -39,8 +39,8 @@ class PorterServeur:
 
     # -- messages des clients ----------------------------------------------------------------------------------------
     def message(self, pid: int, msg: dict, joueur, now: float | None = None) -> list:
-        """``porter`` d'un client ; ``joueur(pid)`` -> dict (nom, joueur, robot, hanteur, zone, busy, prtbl, pos, t,
-        feat) ou None. Rend les envois [(pid, message)]."""
+        """``porter`` d'un client ; ``joueur(pid)`` -> dict (nom, joueur, robot, hanteur, possede, couleur, zone, busy,
+        prtbl, pos, t, feat) ou None. Rend les envois [(pid, message)]."""
         now = self.clock() if now is None else now
         ev = msg.get("ev")
         if ev == "prise":
@@ -72,8 +72,6 @@ class PorterServeur:
     def _refus(self, pid, cible, joueur, now) -> str:
         if not self.on:
             return "le port de coéquipier est coupé dans cette partie"
-        if self.hanteurs:
-            return "pas de port de coéquipier en mode Hanteurs"
         if not pc.pid_ok(cible) or cible == pid:
             return "cible inconnue"
         a, c = joueur(pid), joueur(cible)
@@ -83,6 +81,12 @@ class PorterServeur:
             return "seulement entre deux joueurs"
         if a.get("hanteur") or c.get("hanteur"):
             return "pas avec un Hanteur"
+        if a.get("possede") or c.get("possede"):
+            return "pas avec un Link possédé"
+        if not pc.couleur_ok(a.get("couleur")):
+            return f"seuls les Link en tenue {pc.couleurs_txt()} font le totem"
+        if not pc.couleur_ok(c.get("couleur")):
+            return f"{c.get('nom', '?')} n'a pas une tenue {pc.couleurs_txt()}"
         if pc.FEAT not in (a.get("feat") or ()) or pc.FEAT not in (c.get("feat") or ()):
             return f"{c.get('nom', '?')} ne peut pas être porté (client ou mod trop ancien)"
         if a.get("zone") is None or a.get("zone") != c.get("zone"):
@@ -121,8 +125,8 @@ class PorterServeur:
 
     # -- surveillance ------------------------------------------------------------------------------------------------
     def tick(self, joueur, now: float | None = None) -> list:
-        """Défait les ports dont un bout est parti, a changé de salle, est devenu Hanteur ou robot, ou si la règle est
-        coupée."""
+        """Défait les ports dont un bout est parti, a changé de salle, est devenu Hanteur, est possédé, ou si la règle
+        est coupée."""
         out = []
         for a, p in list(self.ports.items()):
             ia, ic = joueur(a), joueur(p["porte"])
@@ -135,6 +139,8 @@ class PorterServeur:
                 r = "porté parti"
             elif ia.get("hanteur") or ic.get("hanteur"):
                 r = "Hanteur"
+            elif ia.get("possede") or ic.get("possede"):
+                r = "Link possédé"
             elif ia.get("zone") != p["zone"] or ic.get("zone") != p["zone"]:
                 r = "salle changée"
             if r:

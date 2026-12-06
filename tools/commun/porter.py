@@ -21,10 +21,16 @@ Messages ``porter`` (champ ``ev``) :
 
 Dans le ``state`` : ``prtbl`` = 1 quand ce Link peut être porté (règle et mod là, au sol, ni bateau, ni nage, ni
 cinématique, ni porteur, ni porté) ; le porteur ne rend soulevables que les fantômes ``prtbl`` de sa salle.
+
+Décision de l'utilisateur (2026-12-06) : seuls les Link en tenue VERTE, ROUGE ou BLEUE (``COULEURS`` ; pas la
+turquoise) font le totem, porteur comme porté ; et le totem marche aussi en mode Hanteurs, entre Link seulement
+(jamais un Hanteur, ni un Link possédé).
 """
 from __future__ import annotations
 
 import math
+
+from commun import couleurs
 
 FEAT = "porter"             # hello : ce PC sait porter et être porté (mod natif 0.41.0 ou plus)
 VIE = 60                    # images armées d'avance chez le porté (2 s) : le mod lâche seul sans entretien
@@ -41,6 +47,17 @@ LIBRE = 2.0                 # s : notre Link libre (hors cinématique) depuis au
                             # banc (OSPanic d_event_data.cpp « demo_data », 2026-11-18, intro d'une partie neuve)
 ETAT_AGE = 3.0              # s : position plus vieille : inconnue
 FINS = {1: "posé", 2: "lancé", 3: "autre", 4: "absent", 5: "retiré"}   # raisons du mod (porteur, POR_FINS)
+COULEURS = ("vert", "rouge", "bleu")   # tenues qui font le totem (codes de commun/couleurs.py), porteur comme porté
+
+
+def couleur_ok(c) -> bool:
+    """Cette couleur de tenue (1..8 ou code) fait-elle le totem ? Inconnue (0, None) : non."""
+    n = couleurs.normaliser(c)
+    return bool(n) and couleurs.CODES[n - 1] in COULEURS
+
+
+def couleurs_txt() -> str:
+    return ", ".join(couleurs.PALETTE[couleurs.CODES.index(k)][1].lower() for k in COULEURS)
 
 
 def pid_ok(v) -> bool:

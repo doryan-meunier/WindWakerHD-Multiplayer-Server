@@ -629,8 +629,8 @@ class Server:
             log("chant de ralliement : coupé avec le mode Hanteurs")
         self.ralliement = ral_mod.RalliementServeur(on=ralliement and not mode_hanteurs)
         # porter un coéquipier (lot P3, serveur/porter.py) : règle de la PARTIE, ALLUMÉE par défaut (--no-porter),
-        # jamais en mode Hanteurs ; arbitrage de la prise et relais seulement
-        self.porter = por_mod.PorterServeur(on=porter and not mode_hanteurs)
+        # en mode Hanteurs aussi (entre Link seulement) ; tenues verte, rouge et bleue ; arbitrage et relais seulement
+        self.porter = por_mod.PorterServeur(on=porter)
         self._porter_t = 0.0
         # coups entre joueurs (synchro/coups_joueurs.py) : règle de la PARTIE, coupée par défaut, jamais en mode
         # Hanteurs (son PvP reste le sien) ; recul seul (aucun dégât). Essai solo retiré le 2026-11-17 (validé en jeu)
@@ -4235,8 +4235,10 @@ class Server:
         if o is None:
             return None
         h = self.hanteurs
+        hanteur = bool(h is not None and h.est_hanteur(o.id))
         return {"nom": o.name, "joueur": bool(o.joueur), "robot": self.robot_est(o),
-                "hanteur": bool(h is not None and h.est_hanteur(o.id)), "zone": o.zone, "busy": bool(o.busy),
+                "hanteur": hanteur, "possede": bool(h is not None and not hanteur and h.hors_jeu(o.id)),
+                "couleur": o.couleur, "zone": o.zone, "busy": bool(o.busy),
                 "prtbl": bool(getattr(o, "prtbl", False)), "pos": o.pos, "t": o.state_t, "feat": o.feat}
 
     def porter_envoyer(self, envois) -> None:
@@ -4253,7 +4255,6 @@ class Server:
         if not force and now - self._porter_t < 0.2:
             return
         self._porter_t = now
-        self.porter.hanteurs = self.hanteurs is not None
         if self.porter.ports:
             self.porter_envoyer(self.porter.tick(self.porter_joueur, now))
 
@@ -4261,7 +4262,6 @@ class Server:
         """« porter » d'un client : prise (porteur), o, fin (porteur), descend (porté)."""
         if not p.joueur or self.robot_est(p):
             return
-        self.porter.hanteurs = self.hanteurs is not None
         self.porter_envoyer(self.porter.message(p.id, msg, self.porter_joueur))
 
     def handle_ralliement(self, p: Player, msg: dict) -> None:
@@ -4779,10 +4779,6 @@ class Server:
                 self.broadcast(self.regles_msg())
         if "porter" in msg:
             on = msg.get("porter") in (1, True)
-            if on and self.hanteurs is not None:
-                p.send({"type": "regles_rep", "ok": 0, **self.regles_rep(),
-                        "msg": "port de coéquipier impossible avec le mode Hanteurs"})
-                return
             if on != self.porter.on:
                 self.porter.on = on
                 self.porter.vu = True
@@ -6770,8 +6766,8 @@ def main(argv=None) -> int:
                          "le mode Hanteurs)")
     ap.add_argument("--no-porter", action="store_true",
                     help="règle de la partie : porter un coéquipier coupé (allumé par défaut : « Soulever » (A) sur le "
-                         "fantôme d'un coéquipier ; porté, L3 pour descendre ; portage natif, mod 0.41.0 ; jamais avec "
-                         "le mode Hanteurs)")
+                         "fantôme d'un coéquipier ; porté, L3 pour descendre ; portage natif, mod 0.41.0 ; tenues verte, "
+                         "rouge et bleue seulement ; en mode Hanteurs, entre Link)")
     ap.add_argument("--no-courses", action="store_true",
                     help="pas de courses en bateau (lancées par le lanceur de l'hôte : parcours tracés en jeu)")
     ap.add_argument("--no-bonheur", action="store_true",
