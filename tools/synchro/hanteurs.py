@@ -170,7 +170,14 @@ ESPECES = {
     247: {"nom": "Miniblin", "cout": 15, "recharge": 8.0, "hypo": True},
     209: {"nom": "Peahat", "cout": 40, "recharge": 20.0, "hypo": True},
     191: {"nom": "Darknut", "cout": 120, "recharge": 60.0, "hypo": True},
+    # Demande du 2026-12-06 (« il manque des monstres que l'on pourrait invoquer, comme les monstres marins ») : à
+    # l'essai (option especes_hypo), [HYPO] : pas vus en jeu. Le Seahat est le Peahat (209) de la mer : là où un
+    # Seahat vivant a été vu, « Peahat » invoque un Seahat (``params_invocation``). Le Gyorg (228) reste hors de
+    # portée : créé au hasard sur chaque PC par GyCtrl, il n'est pas échangé entre les joueurs (synchro/monde.py).
+    181: {"nom": "Kargaroc", "cout": 30, "recharge": 15.0, "hypo": True},
+    227: {"nom": "Octorok", "cout": 20, "recharge": 10.0, "hypo": True},
 }
+KARGAROC_TYPES = {0, 1, 2}                       # 3 à 7 : en fuite, perché, porteur d'un Moblin ou d'un Bokoblin
 BK_TYPES_REFUSES = {5, 6, 8, 9, 0xA, 0xB, 0xF}   # porté, switch, générateur, chemin, scripté, figé
 MO2_MODES_REFUSES = {1, 5, 0xF}                  # lanterne, porté, statue
 
@@ -206,8 +213,20 @@ def params_invocation(proc: int, vu: int) -> int | None:
         # couleur d'armure gardée, portée par défaut, sans chemin ni switch d'apparition (angle X = 0 : sans équipement)
         return 0xFFFFFF00 | (vu & 0xF0)
     if proc == 209:
-        # Peahat : octet bas 0 / 0xFF ; autre valeur = Seahat (le même proc, en mer) : refusé ; rayons par défaut
-        return 0xFFFFFFFF if (vu & 0xFF) in (0x00, 0xFF) else None
+        # Peahat : octet bas 0 / 0xFF ; autre valeur = Seahat (le même proc, en mer), son type gardé ; rayons par
+        # défaut dans les deux cas
+        return 0xFFFFFFFF if (vu & 0xFF) in (0x00, 0xFF) else 0xFFFFFF00 | (vu & 0xFF)
+    if proc == 181:
+        # Kargaroc (d_a_bb.cpp daBb_Create, décompilation publique) : octet bas = type (5 et 6 créent un Moblin ou
+        # un Bokoblin porté, 3 = en fuite, 4 et 7 = perché : ramenés à 0), >>8 portée de détection (0xFF : celle
+        # par défaut), >>16 chemin (0xFF : aucun), >>24 switch (0xFF : aucun) ; angle Z (switch de mort) = 0 ici
+        t = vu & 0xFF
+        return 0xFFFFFF00 | (t if t in KARGAROC_TYPES else 0)
+    if proc == 227:
+        # Octorok (d_a_oq, non décompilé) : paramètres non relus, ceux d'un exemplaire vivant de la stage, tels
+        # quels (comme le Chuchu et le Keese) ; il faut donc toujours en avoir vu un
+        from synchro import cibles
+        return vu if cibles.eligible(proc, vu, None) else None
     if proc == 247:
         # Miniblin : type 0xF (le type 0 recrée un Miniblin à sa mort : des copies locales sur chaque PC), visible
         # (0x10 effacé), portée par défaut, sans switch de mort ni d'activation
@@ -221,7 +240,7 @@ def params_invocation(proc: int, vu: int) -> int | None:
 # (create 0x02110E2C : octets 0xFF ramenés à 0). Keese : paramètres non relus, il faut toujours un exemplaire.
 # Le jeu charge lui-même l'archive de l'espèce à la création ([HYPO] : pas vu en jeu dans une stage sans elle).
 PARAMS_LIBRES = {189: 0xFFFFFF00, 188: 0xFFFFFF00, 206: 0xFFFFFFFF, 191: 0xFFFFFF00, 209: 0xFFFFFFFF,
-                 247: 0xFFFFFFEF}
+                 247: 0xFFFFFFEF, 181: 0xFFFFFF00}
 
 
 def params_stage(proc: int, vu) -> int | None:

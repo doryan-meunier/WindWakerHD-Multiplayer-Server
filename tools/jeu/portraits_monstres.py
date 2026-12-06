@@ -27,6 +27,8 @@ CADRES = {
     247: ("Enemy_03^o", 168, 160, 76),     # Miniblin (fourche)
     209: ("Enemy_15^o", 152, 128, 82),     # Peahat
     191: ("Enemy_34^o", 178, 138, 104),    # Darknut
+    181: ("Enemy_14^o", 150, 124, 92),     # Kargaroc (en vol, ailes ouvertes)
+    227: ("Enemy_27^o", 136, 134, 84),     # Octorok (celui de la mer, dans l'eau)
 }
 
 
